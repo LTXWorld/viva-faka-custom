@@ -719,6 +719,8 @@ type CreateGuestOrderRequest struct {
 	OrderPassword       string                       `json:"order_password" binding:"required"`
 	Items               []OrderItemRequest           `json:"items" binding:"required"`
 	CouponCode          string                       `json:"coupon_code"`
+	CheckoutID          string                       `json:"checkout_id"`
+	CouponDrawToken     string                       `json:"coupon_draw_token"`
 	AffiliateCode       string                       `json:"affiliate_code"`
 	AffiliateVisitorKey string                       `json:"affiliate_visitor_key"`
 	ManualFormData      map[string]models.JSON       `json:"manual_form_data"`
@@ -765,6 +767,8 @@ func (h *Handler) CreateGuestOrder(c *gin.Context) {
 		Locale:              i18n.ResolveLocale(c),
 		Items:               items,
 		CouponCode:          req.CouponCode,
+		CheckoutID:          req.CheckoutID,
+		CouponDrawToken:     req.CouponDrawToken,
 		AffiliateCode:       req.AffiliateCode,
 		AffiliateVisitorKey: req.AffiliateVisitorKey,
 		ClientIP:            c.ClientIP(),
@@ -785,6 +789,8 @@ type CreateGuestOrderAndPayRequest struct {
 	OrderPassword       string                       `json:"order_password" binding:"required"`
 	Items               []OrderItemRequest           `json:"items" binding:"required"`
 	CouponCode          string                       `json:"coupon_code"`
+	CheckoutID          string                       `json:"checkout_id"`
+	CouponDrawToken     string                       `json:"coupon_draw_token"`
 	AffiliateCode       string                       `json:"affiliate_code"`
 	AffiliateVisitorKey string                       `json:"affiliate_visitor_key"`
 	ManualFormData      map[string]models.JSON       `json:"manual_form_data"`
@@ -832,6 +838,8 @@ func (h *Handler) CreateGuestOrderAndPay(c *gin.Context) {
 		Locale:              i18n.ResolveLocale(c),
 		Items:               items,
 		CouponCode:          req.CouponCode,
+		CheckoutID:          req.CheckoutID,
+		CouponDrawToken:     req.CouponDrawToken,
 		AffiliateCode:       req.AffiliateCode,
 		AffiliateVisitorKey: req.AffiliateVisitorKey,
 		ClientIP:            c.ClientIP(),
@@ -919,6 +927,8 @@ func (h *Handler) PreviewGuestOrder(c *gin.Context) {
 		Locale:              i18n.ResolveLocale(c),
 		Items:               items,
 		CouponCode:          req.CouponCode,
+		CheckoutID:          req.CheckoutID,
+		CouponDrawToken:     req.CouponDrawToken,
 		AffiliateCode:       req.AffiliateCode,
 		AffiliateVisitorKey: req.AffiliateVisitorKey,
 		ClientIP:            c.ClientIP(),

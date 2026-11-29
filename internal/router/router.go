@@ -61,6 +61,13 @@ func SetupRouter(cfg *config.Config, c *provider.Container) *gin.Engine {
 		BlockSeconds:  30,
 		MessageKey:    "error.rate_limited",
 	}
+	guestCouponDrawRule := RateLimitRule{
+		Prefix:        fmt.Sprintf("%s:rate:guest_coupon_draw", redisPrefix),
+		WindowSeconds: 60,
+		MaxRequests:   20,
+		BlockSeconds:  60,
+		MessageKey:    "error.rate_limited",
+	}
 
 	// 中间件
 	// RequestIDMiddleware 必须前置于 RecoveryMiddleware:
@@ -104,6 +111,7 @@ func SetupRouter(cfg *config.Config, c *provider.Container) *gin.Engine {
 			guest.POST("/orders", publicHandler.CreateGuestOrder)
 			guest.POST("/orders/create-and-pay", publicHandler.CreateGuestOrderAndPay)
 			guest.POST("/orders/preview", publicHandler.PreviewGuestOrder)
+			guest.POST("/orders/coupon-draw/claim", RateLimitMiddleware(redisClient, guestCouponDrawRule, KeyByIP), publicHandler.ClaimGuestCouponDraw)
 			guest.GET("/orders", publicHandler.ListGuestOrders)
 			guest.GET("/orders/:order_no", publicHandler.GetGuestOrderByOrderNo)
 			guest.GET("/orders/:order_no/fulfillment/download", publicHandler.DownloadGuestFulfillment)
@@ -153,6 +161,7 @@ func SetupRouter(cfg *config.Config, c *provider.Container) *gin.Engine {
 			user.POST("/orders", publicHandler.CreateOrder)
 			user.POST("/orders/create-and-pay", publicHandler.CreateOrderAndPay)
 			user.POST("/orders/preview", publicHandler.PreviewOrder)
+			user.POST("/orders/coupon-draw/claim", publicHandler.ClaimCouponDraw)
 			user.POST("/order/payment-channels", publicHandler.GetOrderPaymentChannels)
 			user.GET("/orders", publicHandler.ListOrders)
 			user.GET("/orders/:order_no", publicHandler.GetOrderByOrderNo)
@@ -411,6 +420,9 @@ func SetupRouter(cfg *config.Config, c *provider.Container) *gin.Engine {
 				authorized.GET("/coupons", adminHandler.GetAdminCoupons)
 				authorized.PUT("/coupons/:id", adminHandler.UpdateCoupon)
 				authorized.DELETE("/coupons/:id", adminHandler.DeleteCoupon)
+				authorized.GET("/coupon-draw-campaigns", adminHandler.ListCouponDrawCampaigns)
+				authorized.POST("/coupon-draw-campaigns", adminHandler.CreateCouponDrawCampaign)
+				authorized.PUT("/coupon-draw-campaigns/:id", adminHandler.UpdateCouponDrawCampaign)
 				authorized.POST("/promotions", adminHandler.CreatePromotion)
 				authorized.GET("/promotions", adminHandler.GetAdminPromotions)
 				authorized.PUT("/promotions/:id", adminHandler.UpdatePromotion)

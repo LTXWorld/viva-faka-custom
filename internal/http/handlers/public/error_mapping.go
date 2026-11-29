@@ -136,7 +136,14 @@ func respondCartItemUpdateError(c *gin.Context, err error) {
 	respondWithMappedError(c, err, cartItemUpdateErrorRules, response.CodeInternal, "error.order_update_failed")
 }
 
-var userOrderCommonErrorRules = []mappedHandlerError{
+var couponDrawErrorRules = []mappedHandlerError{
+	{target: service.ErrCouponDrawUnavailable, code: response.CodeBadRequest, key: "error.coupon_draw_unavailable"},
+	{target: service.ErrCouponDrawConflict, code: response.CodeBadRequest, key: "error.coupon_draw_conflict"},
+	{target: service.ErrCouponDrawToken, code: response.CodeGone, key: "error.coupon_draw_token_invalid"},
+	{target: service.ErrCouponDrawRateLimit, code: response.CodeTooManyRequests, key: "error.rate_limited"},
+}
+
+var userOrderCommonErrorRules = concatMappedHandlerErrors(couponDrawErrorRules, []mappedHandlerError{
 	{target: service.ErrProductSKURequired, code: response.CodeBadRequest, key: "error.order_item_invalid"},
 	{target: service.ErrProductSKUInvalid, code: response.CodeBadRequest, key: "error.order_item_invalid"},
 	{target: service.ErrInvalidOrderItem, code: response.CodeBadRequest, key: "error.order_item_invalid"},
@@ -168,13 +175,13 @@ var userOrderCommonErrorRules = []mappedHandlerError{
 	{target: service.ErrManualFormFieldInvalid, code: response.CodeBadRequest, key: "error.manual_form_field_invalid"},
 	{target: service.ErrManualFormTypeInvalid, code: response.CodeBadRequest, key: "error.manual_form_type_invalid"},
 	{target: service.ErrManualFormOptionInvalid, code: response.CodeBadRequest, key: "error.manual_form_option_invalid"},
-}
+})
 
 var userOrderPreviewExtraErrorRules = []mappedHandlerError{
 	{target: service.ErrQueueUnavailable, code: response.CodeInternal, key: "error.queue_unavailable"},
 }
 
-var guestOrderCommonErrorRules = []mappedHandlerError{
+var guestOrderCommonErrorRules = concatMappedHandlerErrors(couponDrawErrorRules, []mappedHandlerError{
 	{target: service.ErrProductSKURequired, code: response.CodeBadRequest, key: "error.order_item_invalid"},
 	{target: service.ErrProductSKUInvalid, code: response.CodeBadRequest, key: "error.order_item_invalid"},
 	{target: service.ErrGuestEmailRequired, code: response.CodeBadRequest, key: "error.guest_email_required"},
@@ -196,7 +203,7 @@ var guestOrderCommonErrorRules = []mappedHandlerError{
 	{target: service.ErrManualFormFieldInvalid, code: response.CodeBadRequest, key: "error.manual_form_field_invalid"},
 	{target: service.ErrManualFormTypeInvalid, code: response.CodeBadRequest, key: "error.manual_form_type_invalid"},
 	{target: service.ErrManualFormOptionInvalid, code: response.CodeBadRequest, key: "error.manual_form_option_invalid"},
-}
+})
 
 var guestOrderCreateExtraErrorRules = []mappedHandlerError{
 	{target: service.ErrQueueUnavailable, code: response.CodeInternal, key: "error.queue_unavailable"},

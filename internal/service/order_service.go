@@ -27,6 +27,7 @@ type OrderService struct {
 	cardSecretRepo        repository.CardSecretRepository
 	couponRepo            repository.CouponRepository
 	couponUsageRepo       repository.CouponUsageRepository
+	couponDrawService     *CouponDrawService
 	promotionRepo         repository.PromotionRepository
 	queueClient           *queue.Client
 	settingService        *SettingService
@@ -50,6 +51,7 @@ type OrderServiceOptions struct {
 	CardSecretRepo        repository.CardSecretRepository
 	CouponRepo            repository.CouponRepository
 	CouponUsageRepo       repository.CouponUsageRepository
+	CouponDrawService     *CouponDrawService
 	PromotionRepo         repository.PromotionRepository
 	QueueClient           *queue.Client
 	SettingService        *SettingService
@@ -83,6 +85,7 @@ func NewOrderService(opts OrderServiceOptions) *OrderService {
 		cardSecretRepo:        opts.CardSecretRepo,
 		couponRepo:            opts.CouponRepo,
 		couponUsageRepo:       opts.CouponUsageRepo,
+		couponDrawService:     opts.CouponDrawService,
 		promotionRepo:         opts.PromotionRepo,
 		queueClient:           opts.QueueClient,
 		settingService:        opts.SettingService,
@@ -101,6 +104,8 @@ type CreateOrderInput struct {
 	UserID              uint
 	Items               []CreateOrderItem
 	CouponCode          string
+	CheckoutID          string
+	CouponDrawToken     string
 	AffiliateCode       string
 	AffiliateVisitorKey string
 	ClientIP            string
@@ -116,6 +121,8 @@ type CreateGuestOrderInput struct {
 	Locale              string
 	Items               []CreateOrderItem
 	CouponCode          string
+	CheckoutID          string
+	CouponDrawToken     string
 	AffiliateCode       string
 	AffiliateVisitorKey string
 	ClientIP            string
@@ -190,6 +197,8 @@ func (s *OrderService) CreateOrder(input CreateOrderInput) (*models.Order, error
 		UserID:              input.UserID,
 		Items:               input.Items,
 		CouponCode:          input.CouponCode,
+		CheckoutID:          input.CheckoutID,
+		CouponDrawToken:     input.CouponDrawToken,
 		AffiliateCode:       input.AffiliateCode,
 		AffiliateVisitorKey: input.AffiliateVisitorKey,
 		ClientIP:            input.ClientIP,
@@ -217,6 +226,8 @@ func (s *OrderService) CreateGuestOrder(input CreateGuestOrderInput) (*models.Or
 		GuestLocale:         locale,
 		Items:               input.Items,
 		CouponCode:          input.CouponCode,
+		CheckoutID:          input.CheckoutID,
+		CouponDrawToken:     input.CouponDrawToken,
 		AffiliateCode:       input.AffiliateCode,
 		AffiliateVisitorKey: input.AffiliateVisitorKey,
 		ClientIP:            input.ClientIP,
@@ -232,6 +243,8 @@ type orderCreateParams struct {
 	GuestLocale         string
 	Items               []CreateOrderItem
 	CouponCode          string
+	CheckoutID          string
+	CouponDrawToken     string
 	AffiliateCode       string
 	AffiliateVisitorKey string
 	ClientIP            string
@@ -252,6 +265,7 @@ type OrderPreview struct {
 	WholesaleDiscountAmount models.Money       `json:"wholesale_discount_amount"`
 	TotalAmount             models.Money       `json:"total_amount"`
 	Items                   []OrderPreviewItem `json:"items"`
+	CouponDrawAvailable     bool               `json:"coupon_draw_available"`
 }
 
 // OrderPreviewItem 订单项金额预览
@@ -286,6 +300,7 @@ type orderBuildResult struct {
 	OrderPromotionID        *uint
 	MemberLevelID           *uint
 	AppliedCoupon           *models.Coupon
+	CouponDrawClaim         *models.CouponDrawClaim
 }
 
 // PreviewOrder 用户订单金额预览
@@ -297,6 +312,8 @@ func (s *OrderService) PreviewOrder(input CreateOrderInput) (*OrderPreview, erro
 		UserID:              input.UserID,
 		Items:               input.Items,
 		CouponCode:          input.CouponCode,
+		CheckoutID:          input.CheckoutID,
+		CouponDrawToken:     input.CouponDrawToken,
 		AffiliateCode:       input.AffiliateCode,
 		AffiliateVisitorKey: input.AffiliateVisitorKey,
 		ClientIP:            input.ClientIP,
@@ -313,6 +330,8 @@ func (s *OrderService) PreviewGuestOrder(input CreateGuestOrderInput) (*OrderPre
 		GuestLocale:         input.Locale,
 		Items:               input.Items,
 		CouponCode:          input.CouponCode,
+		CheckoutID:          input.CheckoutID,
+		CouponDrawToken:     input.CouponDrawToken,
 		AffiliateCode:       input.AffiliateCode,
 		AffiliateVisitorKey: input.AffiliateVisitorKey,
 		ClientIP:            input.ClientIP,
@@ -348,6 +367,14 @@ func (s *OrderService) previewOrder(input orderCreateParams) (*OrderPreview, err
 			FulfillmentType:    item.FulfillmentType,
 		})
 	}
+	var couponDrawAvailable bool
+	if s.couponDrawService != nil && input.CheckoutID != "" {
+		available, err := s.couponDrawService.available(input, result.OrderItems)
+		if err != nil {
+			logger.Warnw("order_coupon_draw_availability_failed", "error", err)
+		}
+		couponDrawAvailable = available
+	}
 	return &OrderPreview{
 		Currency:                result.Currency,
 		OriginalAmount:          models.NewMoneyFromDecimal(result.OriginalAmount),
@@ -357,6 +384,7 @@ func (s *OrderService) previewOrder(input orderCreateParams) (*OrderPreview, err
 		WholesaleDiscountAmount: models.NewMoneyFromDecimal(result.WholesaleDiscountAmount),
 		TotalAmount:             models.NewMoneyFromDecimal(result.TotalAmount),
 		Items:                   items,
+		CouponDrawAvailable:     couponDrawAvailable,
 	}, nil
 }
 
@@ -463,12 +491,33 @@ func (s *OrderService) createOrder(input orderCreateParams) (*models.Order, erro
 
 	err = s.orderRepo.Transaction(func(tx *gorm.DB) error {
 		orderRepo := s.orderRepo.WithTx(tx)
+		var drawRepo *repository.CouponDrawRepository
+		if result.CouponDrawClaim != nil {
+			drawRepo = s.couponDrawService.repo.WithTx(tx)
+			locked, err := drawRepo.LockCampaign(result.CouponDrawClaim.CampaignID)
+			if err != nil {
+				return err
+			}
+			if !locked {
+				return ErrCouponDrawToken
+			}
+		}
 		var productSKURepo repository.ProductSKURepository
 		if s.productSKURepo != nil {
 			productSKURepo = s.productSKURepo.WithTx(tx)
 		}
 		if err := orderRepo.Create(order, nil); err != nil {
 			return err
+		}
+		if drawRepo != nil {
+			claim := result.CouponDrawClaim
+			bound, err := drawRepo.BindClaim(claim.ID, claim.Token, order.ID, time.Now().UTC())
+			if err != nil {
+				return err
+			}
+			if !bound {
+				return ErrCouponDrawToken
+			}
 		}
 
 		for idx := range result.Plans {
@@ -569,6 +618,9 @@ func (s *OrderService) createOrder(input orderCreateParams) (*models.Order, erro
 		}
 		if errors.Is(err, ErrManualStockInsufficient) {
 			return nil, ErrManualStockInsufficient
+		}
+		if errors.Is(err, ErrCouponDrawToken) {
+			return nil, ErrCouponDrawToken
 		}
 		return nil, ErrOrderCreateFailed
 	}

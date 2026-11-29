@@ -83,6 +83,7 @@ type Container struct {
 	OrderService              *service.OrderService
 	FulfillmentService        *service.FulfillmentService
 	CouponAdminService        *service.CouponAdminService
+	CouponDrawService         *service.CouponDrawService
 	PromotionAdminService     *service.PromotionAdminService
 	BannerService             *service.BannerService
 	PaymentService            *service.PaymentService
@@ -261,6 +262,7 @@ func (c *Container) initServices() {
 	c.OrderRefundService = service.NewOrderRefundService(c.OrderRepo, c.UserRepo, c.OrderRefundRecordRepo, c.AffiliateService, c.SettingService)
 	c.MemberLevelService = service.NewMemberLevelService(c.MemberLevelRepo, c.MemberLevelPriceRepo, c.UserRepo)
 	c.OrderRiskControlService = service.NewOrderRiskControlService(c.SettingService, c.OrderRepo)
+	c.CouponDrawService = service.NewCouponDrawService(repository.NewCouponDrawRepository(models.DB), c.ProductRepo)
 	c.OrderService = service.NewOrderService(service.OrderServiceOptions{
 		OrderRepo:             c.OrderRepo,
 		OrderRefundRecordRepo: c.OrderRefundRecordRepo,
@@ -271,6 +273,7 @@ func (c *Container) initServices() {
 		CardSecretRepo:        c.CardSecretRepo,
 		CouponRepo:            c.CouponRepo,
 		CouponUsageRepo:       c.CouponUsageRepo,
+		CouponDrawService:     c.CouponDrawService,
 		PromotionRepo:         c.PromotionRepo,
 		QueueClient:           c.QueueClient,
 		SettingService:        c.SettingService,

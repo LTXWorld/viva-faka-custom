@@ -255,7 +255,12 @@ func (s *OrderService) buildOrderResult(input orderCreateParams) (*orderBuildRes
 
 	discountAmount := decimal.Zero
 	var appliedCoupon *models.Coupon
+	var drawClaim *models.CouponDrawClaim
 	couponCode := strings.TrimSpace(input.CouponCode)
+	drawToken := strings.TrimSpace(input.CouponDrawToken)
+	if couponCode != "" && drawToken != "" {
+		return nil, ErrCouponDrawConflict
+	}
 	if couponCode != "" {
 		couponService := NewCouponService(s.couponRepo, s.couponUsageRepo)
 		discount, coupon, err := couponService.ApplyCoupon(
@@ -273,7 +278,20 @@ func (s *OrderService) buildOrderResult(input orderCreateParams) (*orderBuildRes
 		appliedCoupon = coupon
 	}
 
-	if appliedCoupon != nil && discountAmount.GreaterThan(decimal.Zero) {
+	if drawToken != "" {
+		if s.couponDrawService == nil {
+			return nil, ErrCouponDrawToken
+		}
+		claim, err := s.couponDrawService.resolveToken(input, orderItems)
+		if err != nil {
+			return nil, err
+		}
+		drawClaim = claim
+		if err := applyCouponDrawDiscount(plans, claim); err != nil {
+			return nil, err
+		}
+		discountAmount = claim.Amount.Decimal
+	} else if appliedCoupon != nil && discountAmount.GreaterThan(decimal.Zero) {
 		if err := applyCouponDiscountToItems(plans, appliedCoupon, discountAmount); err != nil {
 			return nil, err
 		}
@@ -314,6 +332,7 @@ func (s *OrderService) buildOrderResult(input orderCreateParams) (*orderBuildRes
 		OrderPromotionID:        orderPromotionID,
 		MemberLevelID:           memberLevelIDSnapshot,
 		AppliedCoupon:           appliedCoupon,
+		CouponDrawClaim:         drawClaim,
 	}, nil
 }
 

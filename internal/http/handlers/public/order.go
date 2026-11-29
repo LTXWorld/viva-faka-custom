@@ -107,6 +107,8 @@ type OrderItemRequest struct {
 type CreateOrderRequest struct {
 	Items               []OrderItemRequest     `json:"items" binding:"required"`
 	CouponCode          string                 `json:"coupon_code"`
+	CheckoutID          string                 `json:"checkout_id"`
+	CouponDrawToken     string                 `json:"coupon_draw_token"`
 	AffiliateCode       string                 `json:"affiliate_code"`
 	AffiliateVisitorKey string                 `json:"affiliate_visitor_key"`
 	ManualFormData      map[string]models.JSON `json:"manual_form_data"`
@@ -146,6 +148,8 @@ func (h *Handler) PreviewOrder(c *gin.Context) {
 		UserID:              uid,
 		Items:               items,
 		CouponCode:          req.CouponCode,
+		CheckoutID:          req.CheckoutID,
+		CouponDrawToken:     req.CouponDrawToken,
 		AffiliateCode:       req.AffiliateCode,
 		AffiliateVisitorKey: req.AffiliateVisitorKey,
 		ClientIP:            c.ClientIP(),
@@ -271,6 +275,8 @@ func (h *Handler) CreateOrder(c *gin.Context) {
 		UserID:              uid,
 		Items:               items,
 		CouponCode:          req.CouponCode,
+		CheckoutID:          req.CheckoutID,
+		CouponDrawToken:     req.CouponDrawToken,
 		AffiliateCode:       req.AffiliateCode,
 		AffiliateVisitorKey: req.AffiliateVisitorKey,
 		ClientIP:            c.ClientIP(),
@@ -290,6 +296,8 @@ func (h *Handler) CreateOrder(c *gin.Context) {
 type CreateOrderAndPayRequest struct {
 	Items               []OrderItemRequest     `json:"items" binding:"required"`
 	CouponCode          string                 `json:"coupon_code"`
+	CheckoutID          string                 `json:"checkout_id"`
+	CouponDrawToken     string                 `json:"coupon_draw_token"`
 	AffiliateCode       string                 `json:"affiliate_code"`
 	AffiliateVisitorKey string                 `json:"affiliate_visitor_key"`
 	ManualFormData      map[string]models.JSON `json:"manual_form_data"`
@@ -324,6 +332,8 @@ func (h *Handler) CreateOrderAndPay(c *gin.Context) {
 		UserID:              uid,
 		Items:               items,
 		CouponCode:          req.CouponCode,
+		CheckoutID:          req.CheckoutID,
+		CouponDrawToken:     req.CouponDrawToken,
 		AffiliateCode:       req.AffiliateCode,
 		AffiliateVisitorKey: req.AffiliateVisitorKey,
 		ClientIP:            c.ClientIP(),

@@ -305,6 +305,7 @@ const (
 	NotificationEventManualFulfillmentPending = "manual_fulfillment_pending"
 	NotificationEventExceptionAlert           = "exception_alert"
 	NotificationEventExceptionAlertCheck      = "exception_alert_check"
+	NotificationEventCardSecretBatchSoldOut   = "card_secret_batch_sold_out"
 )
 
 // 通知中心异常阈值类型常量
@@ -418,7 +419,8 @@ const (
 	SettingKeyAffiliateConfig          = "affiliate_config"
 	SettingKeyTelegramBotConfig        = "telegram_bot_config"
 	SettingKeyTelegramBotRuntimeStatus = "telegram_bot_runtime_status"
-	SettingKeyOrderEmailTemplateConfig = "order_email_template_config"
+	SettingKeyOrderEmailTemplateConfig    = "order_email_template_config"
+	SettingKeyCardSecretBatchProfitConfig = "card_secret_batch_profit_config"
 	SettingFieldSiteCurrency           = "currency"
 	SettingFieldCardRedeemURL          = "card_redeem_url"
 	SettingFieldCardRedeemRules        = "card_redeem_rules"

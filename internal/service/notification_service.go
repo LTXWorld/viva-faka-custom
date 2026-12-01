@@ -68,6 +68,11 @@ func NewNotificationService(
 	}
 }
 
+// HasQueue 是否配置了异步通知队列
+func (s *NotificationService) HasQueue() bool {
+	return s != nil && s.queueClient != nil
+}
+
 // Enqueue 入队通知任务
 func (s *NotificationService) Enqueue(input NotificationEnqueueInput) error {
 	eventType := strings.ToLower(strings.TrimSpace(input.EventType))
@@ -407,7 +412,8 @@ func isNotificationEventSupported(eventType string) bool {
 		constants.NotificationEventOrderPaidSuccess,
 		constants.NotificationEventManualFulfillmentPending,
 		constants.NotificationEventExceptionAlert,
-		constants.NotificationEventExceptionAlertCheck:
+		constants.NotificationEventExceptionAlertCheck,
+		constants.NotificationEventCardSecretBatchSoldOut:
 		return true
 	default:
 		return false
@@ -991,6 +997,32 @@ func buildNotificationTestVariables(scene, locale string) map[string]interface{}
 			"order_status":              constants.OrderStatusPaid,
 			"fulfillment_items_summary": buildNotificationTestFulfillmentItems(locale),
 			"delivery_summary":          buildNotificationDeliverySummary(locale, notificationOrderItemCounts{Total: 2, Auto: 1, Manual: 1}),
+		}
+	case constants.NotificationEventCardSecretBatchSoldOut:
+		return map[string]interface{}{
+			"product_id":          "1",
+			"product_name":        localizedNotificationText(locale, "ChatGPT Plus 月卡", "ChatGPT Plus 月卡", "ChatGPT Plus Monthly"),
+			"sku_id":              "1",
+			"sku_label":           "DEFAULT",
+			"batch_id":            "1001",
+			"batch_no":            "BATCH-20261201-0001",
+			"total_count":         "20",
+			"sold_count":          "20",
+			"used_count":          "20",
+			"sold_order_count":    "20",
+			"unit_cost":           "100.00",
+			"total_cost":          "2000.00",
+			"gross_amount":        "2600.00",
+			"discount_amount":     "120.00",
+			"paid_amount":         "2480.00",
+			"refunded_amount":     "0.00",
+			"net_revenue":         "2480.00",
+			"platform_fee_rate":   "1.58",
+			"platform_fee_amount": "39.18",
+			"real_profit":         "440.82",
+			"profit_margin":       "17.78",
+			"currency":            "CNY",
+			"note":                "测试批次",
 		}
 	default:
 		return map[string]interface{}{

@@ -17,6 +17,7 @@ type OrderRepository interface {
 	Create(order *models.Order, items []models.OrderItem) error
 	GetByID(id uint) (*models.Order, error)
 	GetByIDs(ids []uint) ([]models.Order, error)
+	GetByIDsWithItems(ids []uint) ([]models.Order, error)
 	ResolveReceiverEmailByOrderID(orderID uint) (string, error)
 	GetByIDAndUser(id uint, userID uint) (*models.Order, error)
 	GetByOrderNoAndUser(orderNo string, userID uint) (*models.Order, error)
@@ -100,6 +101,18 @@ func (r *GormOrderRepository) GetByIDs(ids []uint) ([]models.Order, error) {
 	}
 	var orders []models.Order
 	if err := r.db.Where("id IN ?", ids).Find(&orders).Error; err != nil {
+		return nil, err
+	}
+	return orders, nil
+}
+
+// GetByIDsWithItems 根据 ID 列表批量获取订单及其订单项
+func (r *GormOrderRepository) GetByIDsWithItems(ids []uint) ([]models.Order, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	var orders []models.Order
+	if err := r.db.Preload("Items").Where("id IN ?", ids).Find(&orders).Error; err != nil {
 		return nil, err
 	}
 	return orders, nil

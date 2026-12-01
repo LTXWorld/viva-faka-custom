@@ -27,11 +27,17 @@ type FulfillmentService struct {
 	defaultEmailConfig    config.EmailConfig
 	downstreamCallbackSvc *DownstreamCallbackService
 	userOAuthIdentityRepo repository.UserOAuthIdentityRepository
+	cardSecretService     *CardSecretService
 }
 
 // SetDownstreamCallbackService 设置下游回调服务（解决循环依赖）
 func (s *FulfillmentService) SetDownstreamCallbackService(svc *DownstreamCallbackService) {
 	s.downstreamCallbackSvc = svc
+}
+
+// SetCardSecretService 设置卡密服务（用于自动交付后检查批次售罄并发送通知）
+func (s *FulfillmentService) SetCardSecretService(svc *CardSecretService) {
+	s.cardSecretService = svc
 }
 
 // NewFulfillmentService 创建交付服务
@@ -218,6 +224,7 @@ func (s *FulfillmentService) CreateAuto(orderID uint) (*models.Fulfillment, erro
 
 	now := time.Now()
 	var fulfillment *models.Fulfillment
+	var consumedBatchIDs []uint
 	err = s.orderRepo.Transaction(func(tx *gorm.DB) error {
 		if _, found, err := s.fulfillmentRepo.WithTx(tx).FindByOrderIDForUpdate(orderID); err != nil {
 			return err
@@ -271,10 +278,15 @@ func (s *FulfillmentService) CreateAuto(orderID uint) (*models.Fulfillment, erro
 
 		ids := make([]uint, 0, len(secrets))
 		secretLines := make([]string, 0, len(secrets))
+		batchIDs := make([]uint, 0, len(secrets))
 		for _, secret := range secrets {
 			ids = append(ids, secret.ID)
 			secretLines = append(secretLines, secret.Secret)
+			if secret.BatchID != nil && *secret.BatchID > 0 {
+				batchIDs = append(batchIDs, *secret.BatchID)
+			}
 		}
+		consumedBatchIDs = batchIDs
 
 		affected, err := secretRepo.MarkUsed(ids, orderID, now)
 		if err != nil {
@@ -359,6 +371,10 @@ func (s *FulfillmentService) CreateAuto(orderID uint) (*models.Fulfillment, erro
 		notifyOrderID = *order.ParentID
 	}
 	go s.NotifyBotOrderFulfilled(order.UserID, notifyOrderID)
+	// 检查本次消耗涉及的卡密批次是否已售罄，若售罄则发送批次收益 Telegram 通知
+	if s.cardSecretService != nil && len(consumedBatchIDs) > 0 {
+		s.cardSecretService.CheckAndNotifySoldOutBatches(consumedBatchIDs)
+	}
 	// B 侧：自动交付完成后触发下游回调
 	if s.downstreamCallbackSvc != nil {
 		s.downstreamCallbackSvc.EnqueueCallback(orderID)

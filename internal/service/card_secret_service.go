@@ -16,15 +16,19 @@ import (
 	"github.com/dujiao-next/internal/models"
 	"github.com/dujiao-next/internal/repository"
 
+	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 )
 
 // CardSecretService 卡密库存服务
 type CardSecretService struct {
-	secretRepo     repository.CardSecretRepository
-	batchRepo      repository.CardSecretBatchRepository
-	productRepo    repository.ProductRepository
-	productSKURepo repository.ProductSKURepository
+	secretRepo          repository.CardSecretRepository
+	batchRepo           repository.CardSecretBatchRepository
+	productRepo         repository.ProductRepository
+	productSKURepo      repository.ProductSKURepository
+	orderRepo           repository.OrderRepository
+	settingService      *SettingService
+	notificationService *NotificationService
 }
 
 // NewCardSecretService 创建卡密库存服务
@@ -37,6 +41,21 @@ func NewCardSecretService(secretRepo repository.CardSecretRepository, batchRepo 
 	}
 }
 
+// SetOrderRepository 注入订单仓库（用于批次收益核算）
+func (s *CardSecretService) SetOrderRepository(repo repository.OrderRepository) {
+	s.orderRepo = repo
+}
+
+// SetSettingService 注入系统设置服务（用于读取全局平台手续费率与默认币种）
+func (s *CardSecretService) SetSettingService(settingService *SettingService) {
+	s.settingService = settingService
+}
+
+// SetNotificationService 注入通知中心服务（用于批次售罄推送）
+func (s *CardSecretService) SetNotificationService(notificationService *NotificationService) {
+	s.notificationService = notificationService
+}
+
 // CreateCardSecretBatchInput 批量录入卡密输入
 type CreateCardSecretBatchInput struct {
 	ProductID   uint
@@ -45,6 +64,7 @@ type CreateCardSecretBatchInput struct {
 	BatchNo     string
 	Note        string
 	Source      string
+	UnitCost    decimal.Decimal
 	AdminID     uint
 	Deduplicate *bool
 }
@@ -87,6 +107,11 @@ func (s *CardSecretService) CreateCardSecretBatch(input CreateCardSecretBatchInp
 		source = constants.CardSecretSourceManual
 	}
 
+	unitCost := input.UnitCost.Round(2)
+	if unitCost.LessThan(decimal.Zero) {
+		return nil, 0, ErrCardSecretInvalid
+	}
+
 	now := time.Now()
 	batch := &models.CardSecretBatch{
 		ProductID:  input.ProductID,
@@ -94,6 +119,7 @@ func (s *CardSecretService) CreateCardSecretBatch(input CreateCardSecretBatchInp
 		BatchNo:    batchNo,
 		Source:     source,
 		TotalCount: len(normalized),
+		UnitCost:   models.NewMoneyFromDecimal(unitCost),
 		Note:       strings.TrimSpace(input.Note),
 		CreatedAt:  now,
 		UpdatedAt:  now,
@@ -141,6 +167,7 @@ type ImportCardSecretCSVInput struct {
 	File        *multipart.FileHeader
 	BatchNo     string
 	Note        string
+	UnitCost    decimal.Decimal
 	AdminID     uint
 	Deduplicate *bool
 }
@@ -168,6 +195,7 @@ func (s *CardSecretService) ImportCardSecretCSV(input ImportCardSecretCSVInput) 
 		BatchNo:     input.BatchNo,
 		Note:        input.Note,
 		Source:      constants.CardSecretSourceCSV,
+		UnitCost:    input.UnitCost,
 		AdminID:     input.AdminID,
 		Deduplicate: input.Deduplicate,
 	})
@@ -544,20 +572,40 @@ type CardSecretStats struct {
 	Used      int64 `json:"used"`
 }
 
-// CardSecretBatchSummary 卡密批次列表摘要
+// CardSecretBatchSummary 卡密批次列表摘要（含真实收益核算）
 type CardSecretBatchSummary struct {
-	ID             uint      `json:"id"`
-	ProductID      uint      `json:"product_id"`
-	SKUID          uint      `json:"sku_id"`
-	Name           string    `json:"name"`
-	BatchNo        string    `json:"batch_no"`
-	Source         string    `json:"source"`
-	Note           string    `json:"note"`
-	TotalCount     int64     `json:"total_count"`
-	AvailableCount int64     `json:"available_count"`
-	ReservedCount  int64     `json:"reserved_count"`
-	UsedCount      int64     `json:"used_count"`
-	CreatedAt      time.Time `json:"created_at"`
+	ID                uint         `json:"id"`
+	ProductID         uint         `json:"product_id"`
+	ProductTitle      models.JSON  `json:"product_title,omitempty"`
+	SKUID             uint         `json:"sku_id"`
+	SKUCode           string       `json:"sku_code,omitempty"`
+	SKUSpecValues     models.JSON  `json:"sku_spec_values,omitempty"`
+	Name              string       `json:"name"`
+	BatchNo           string       `json:"batch_no"`
+	Source            string       `json:"source"`
+	Note              string       `json:"note"`
+	TotalCount        int64        `json:"total_count"`
+	BatchTotalCount   int          `json:"batch_total_count"`
+	AvailableCount    int64        `json:"available_count"`
+	ReservedCount     int64        `json:"reserved_count"`
+	UsedCount         int64        `json:"used_count"`
+	SoldOrderCount    int64        `json:"sold_order_count"`
+	SoldCardCount     int64        `json:"sold_card_count"`
+	UnitCost          models.Money `json:"unit_cost"`
+	TotalCost         models.Money `json:"total_cost"`
+	GrossAmount       models.Money `json:"gross_amount"`
+	DiscountAmount    models.Money `json:"discount_amount"`
+	PaidAmount        models.Money `json:"paid_amount"`
+	RefundedAmount    models.Money `json:"refunded_amount"`
+	NetRevenue        models.Money `json:"net_revenue"`
+	PlatformFeeRate   models.Money `json:"platform_fee_rate"`
+	PlatformFeeAmount models.Money `json:"platform_fee_amount"`
+	RealProfit        models.Money `json:"real_profit"`
+	ProfitMargin      string       `json:"profit_margin"`
+	Currency          string       `json:"currency"`
+	IsSoldOut         bool         `json:"is_sold_out"`
+	SoldOutNotifiedAt *time.Time   `json:"sold_out_notified_at,omitempty"`
+	CreatedAt         time.Time    `json:"created_at"`
 }
 
 // GetStats 获取库存统计
@@ -607,51 +655,9 @@ func (s *CardSecretService) ListBatches(productID, skuID uint, page, pageSize in
 		return []CardSecretBatchSummary{}, total, nil
 	}
 
-	batchIDs := make([]uint, 0, len(items))
-	for _, item := range items {
-		batchIDs = append(batchIDs, item.ID)
-	}
-	countRows, err := s.secretRepo.CountByBatchIDs(batchIDs)
+	result, err := s.buildBatchSummaries(items)
 	if err != nil {
 		return nil, 0, ErrCardSecretBatchFetchFailed
-	}
-
-	type batchCounter struct {
-		available int64
-		reserved  int64
-		used      int64
-	}
-	counterMap := make(map[uint]batchCounter, len(batchIDs))
-	for _, row := range countRows {
-		counter := counterMap[row.BatchID]
-		switch row.Status {
-		case models.CardSecretStatusAvailable:
-			counter.available = row.Total
-		case models.CardSecretStatusReserved:
-			counter.reserved = row.Total
-		case models.CardSecretStatusUsed:
-			counter.used = row.Total
-		}
-		counterMap[row.BatchID] = counter
-	}
-
-	result := make([]CardSecretBatchSummary, 0, len(items))
-	for _, item := range items {
-		counter := counterMap[item.ID]
-		result = append(result, CardSecretBatchSummary{
-			ID:             item.ID,
-			ProductID:      item.ProductID,
-			SKUID:          item.SKUID,
-			Name:           "",
-			BatchNo:        item.BatchNo,
-			Source:         item.Source,
-			Note:           item.Note,
-			TotalCount:     counter.available + counter.reserved + counter.used,
-			AvailableCount: counter.available,
-			ReservedCount:  counter.reserved,
-			UsedCount:      counter.used,
-			CreatedAt:      item.CreatedAt,
-		})
 	}
 	return result, total, nil
 }

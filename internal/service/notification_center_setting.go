@@ -49,6 +49,7 @@ type NotificationSceneSetting struct {
 	OrderPaidSuccess         bool `json:"order_paid_success"`
 	ManualFulfillmentPending bool `json:"manual_fulfillment_pending"`
 	ExceptionAlert           bool `json:"exception_alert"`
+	CardSecretBatchSoldOut   bool `json:"card_secret_batch_sold_out"`
 }
 
 // NotificationLocalizedTemplate 通知多语言模板
@@ -70,6 +71,7 @@ type NotificationTemplatesSetting struct {
 	OrderPaidSuccess         NotificationSceneTemplate `json:"order_paid_success"`
 	ManualFulfillmentPending NotificationSceneTemplate `json:"manual_fulfillment_pending"`
 	ExceptionAlert           NotificationSceneTemplate `json:"exception_alert"`
+	CardSecretBatchSoldOut   NotificationSceneTemplate `json:"card_secret_batch_sold_out"`
 }
 
 // NotificationCenterSetting 通知中心配置
@@ -116,6 +118,7 @@ type NotificationScenePatch struct {
 	OrderPaidSuccess         *bool `json:"order_paid_success"`
 	ManualFulfillmentPending *bool `json:"manual_fulfillment_pending"`
 	ExceptionAlert           *bool `json:"exception_alert"`
+	CardSecretBatchSoldOut   *bool `json:"card_secret_batch_sold_out"`
 }
 
 // NotificationTemplatesPatch 通知模板补丁
@@ -124,6 +127,7 @@ type NotificationTemplatesPatch struct {
 	OrderPaidSuccess         *NotificationSceneTemplatePatch `json:"order_paid_success"`
 	ManualFulfillmentPending *NotificationSceneTemplatePatch `json:"manual_fulfillment_pending"`
 	ExceptionAlert           *NotificationSceneTemplatePatch `json:"exception_alert"`
+	CardSecretBatchSoldOut   *NotificationSceneTemplatePatch `json:"card_secret_batch_sold_out"`
 }
 
 // NotificationSceneTemplatePatch 单场景模板补丁
@@ -158,6 +162,7 @@ func NotificationCenterDefaultSetting() NotificationCenterSetting {
 			OrderPaidSuccess:         true,
 			ManualFulfillmentPending: true,
 			ExceptionAlert:           true,
+			CardSecretBatchSoldOut:   true,
 		},
 		Templates: NotificationTemplatesSetting{
 			WalletRechargeSuccess: NotificationSceneTemplate{
@@ -214,6 +219,20 @@ func NotificationCenterDefaultSetting() NotificationCenterSetting {
 				ENUS: NotificationLocalizedTemplate{
 					Title: "System Exception Alert",
 					Body:  "Type: {{alert_type}}\nLevel: {{alert_level}}\nCurrent: {{alert_value}}\nThreshold: {{alert_threshold}}\nDetails: {{message}}\n{{affected_items_summary}}",
+				},
+			},
+			CardSecretBatchSoldOut: NotificationSceneTemplate{
+				ZHCN: NotificationLocalizedTemplate{
+					Title: "卡密批次售罄收益播报",
+					Body:  "商品：{{product_name}}\n规格：{{sku_label}}\n批次号：{{batch_no}}\n销量：{{sold_count}} / {{total_count}}（已售罄）\n单张成本：{{unit_cost}} {{currency}}\n批次总成本：{{total_cost}} {{currency}}\n订单原价：{{gross_amount}} {{currency}}\n优惠总额：{{discount_amount}} {{currency}}\n实付总额：{{paid_amount}} {{currency}}\n退款总额：{{refunded_amount}} {{currency}}\n平台手续费({{platform_fee_rate}}%)：{{platform_fee_amount}} {{currency}}\n真实净利润：{{real_profit}} {{currency}}（利润率 {{profit_margin}}%）",
+				},
+				ZHTW: NotificationLocalizedTemplate{
+					Title: "卡密批次售罄收益播報",
+					Body:  "商品：{{product_name}}\n規格：{{sku_label}}\n批次號：{{batch_no}}\n銷量：{{sold_count}} / {{total_count}}（已售罄）\n單張成本：{{unit_cost}} {{currency}}\n批次總成本：{{total_cost}} {{currency}}\n訂單原價：{{gross_amount}} {{currency}}\n優惠總額：{{discount_amount}} {{currency}}\n實付總額：{{paid_amount}} {{currency}}\n退款總額：{{refunded_amount}} {{currency}}\n平台手續費({{platform_fee_rate}}%)：{{platform_fee_amount}} {{currency}}\n真實淨利潤：{{real_profit}} {{currency}}（利潤率 {{profit_margin}}%）",
+				},
+				ENUS: NotificationLocalizedTemplate{
+					Title: "Card Secret Batch Sold Out Report",
+					Body:  "Product: {{product_name}}\nSKU: {{sku_label}}\nBatch No: {{batch_no}}\nSold: {{sold_count}} / {{total_count}} (Sold Out)\nUnit Cost: {{unit_cost}} {{currency}}\nTotal Cost: {{total_cost}} {{currency}}\nGross Amount: {{gross_amount}} {{currency}}\nDiscount: {{discount_amount}} {{currency}}\nPaid Amount: {{paid_amount}} {{currency}}\nRefunded: {{refunded_amount}} {{currency}}\nPlatform Fee ({{platform_fee_rate}}%): {{platform_fee_amount}} {{currency}}\nReal Profit: {{real_profit}} {{currency}} (Margin {{profit_margin}}%)",
 				},
 			},
 		},
@@ -302,12 +321,14 @@ func NotificationCenterSettingToMap(setting NotificationCenterSetting) map[strin
 			"order_paid_success":         normalized.Scenes.OrderPaidSuccess,
 			"manual_fulfillment_pending": normalized.Scenes.ManualFulfillmentPending,
 			"exception_alert":            normalized.Scenes.ExceptionAlert,
+			"card_secret_batch_sold_out": normalized.Scenes.CardSecretBatchSoldOut,
 		},
 		"templates": map[string]interface{}{
 			"wallet_recharge_success":    notificationSceneTemplateToMap(normalized.Templates.WalletRechargeSuccess),
 			"order_paid_success":         notificationSceneTemplateToMap(normalized.Templates.OrderPaidSuccess),
 			"manual_fulfillment_pending": notificationSceneTemplateToMap(normalized.Templates.ManualFulfillmentPending),
 			"exception_alert":            notificationSceneTemplateToMap(normalized.Templates.ExceptionAlert),
+			"card_secret_batch_sold_out": notificationSceneTemplateToMap(normalized.Templates.CardSecretBatchSoldOut),
 		},
 		"dedupe_ttl_seconds":                         normalized.DedupeTTLSeconds,
 		"inventory_alert_interval_seconds":           normalized.InventoryAlertIntervalSeconds,
@@ -394,6 +415,9 @@ func (s *SettingService) PatchNotificationCenterSetting(patch NotificationCenter
 		if patch.Scenes.ExceptionAlert != nil {
 			next.Scenes.ExceptionAlert = *patch.Scenes.ExceptionAlert
 		}
+		if patch.Scenes.CardSecretBatchSoldOut != nil {
+			next.Scenes.CardSecretBatchSoldOut = *patch.Scenes.CardSecretBatchSoldOut
+		}
 	}
 	if patch.Templates != nil {
 		if patch.Templates.WalletRechargeSuccess != nil {
@@ -407,6 +431,9 @@ func (s *SettingService) PatchNotificationCenterSetting(patch NotificationCenter
 		}
 		if patch.Templates.ExceptionAlert != nil {
 			applyNotificationSceneTemplatePatch(&next.Templates.ExceptionAlert, patch.Templates.ExceptionAlert)
+		}
+		if patch.Templates.CardSecretBatchSoldOut != nil {
+			applyNotificationSceneTemplatePatch(&next.Templates.CardSecretBatchSoldOut, patch.Templates.CardSecretBatchSoldOut)
 		}
 	}
 
@@ -431,6 +458,8 @@ func (s NotificationSceneSetting) IsSceneEnabled(eventType string) bool {
 		return s.ManualFulfillmentPending
 	case constants.NotificationEventExceptionAlert, constants.NotificationEventExceptionAlertCheck:
 		return s.ExceptionAlert
+	case constants.NotificationEventCardSecretBatchSoldOut:
+		return s.CardSecretBatchSoldOut
 	default:
 		return false
 	}
@@ -447,6 +476,8 @@ func (s NotificationTemplatesSetting) TemplateByEvent(eventType string) Notifica
 		return s.ManualFulfillmentPending
 	case constants.NotificationEventExceptionAlert, constants.NotificationEventExceptionAlertCheck:
 		return s.ExceptionAlert
+	case constants.NotificationEventCardSecretBatchSoldOut:
+		return s.CardSecretBatchSoldOut
 	default:
 		return s.ExceptionAlert
 	}
@@ -494,6 +525,7 @@ func notificationCenterSettingFromJSON(raw models.JSON, fallback NotificationCen
 		next.Scenes.OrderPaidSuccess = readBool(scenesMap, "order_paid_success", next.Scenes.OrderPaidSuccess)
 		next.Scenes.ManualFulfillmentPending = readBool(scenesMap, "manual_fulfillment_pending", next.Scenes.ManualFulfillmentPending)
 		next.Scenes.ExceptionAlert = readBool(scenesMap, "exception_alert", next.Scenes.ExceptionAlert)
+		next.Scenes.CardSecretBatchSoldOut = readBool(scenesMap, "card_secret_batch_sold_out", next.Scenes.CardSecretBatchSoldOut)
 	}
 
 	if templatesMap := toStringAnyMap(raw["templates"]); templatesMap != nil {
@@ -508,6 +540,9 @@ func notificationCenterSettingFromJSON(raw models.JSON, fallback NotificationCen
 		}
 		if sceneMap := toStringAnyMap(templatesMap["exception_alert"]); sceneMap != nil {
 			next.Templates.ExceptionAlert = notificationSceneTemplateFromMap(sceneMap, next.Templates.ExceptionAlert)
+		}
+		if sceneMap := toStringAnyMap(templatesMap["card_secret_batch_sold_out"]); sceneMap != nil {
+			next.Templates.CardSecretBatchSoldOut = notificationSceneTemplateFromMap(sceneMap, next.Templates.CardSecretBatchSoldOut)
 		}
 	}
 	if !legacyEnabled {
@@ -561,6 +596,7 @@ func normalizeNotificationTemplates(templates NotificationTemplatesSetting) Noti
 	templates.OrderPaidSuccess = normalizeNotificationSceneTemplate(templates.OrderPaidSuccess)
 	templates.ManualFulfillmentPending = normalizeNotificationSceneTemplate(templates.ManualFulfillmentPending)
 	templates.ExceptionAlert = normalizeNotificationSceneTemplate(templates.ExceptionAlert)
+	templates.CardSecretBatchSoldOut = normalizeNotificationSceneTemplate(templates.CardSecretBatchSoldOut)
 	return templates
 }
 

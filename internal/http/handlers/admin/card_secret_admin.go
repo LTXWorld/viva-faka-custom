@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
@@ -12,16 +13,46 @@ import (
 	"github.com/dujiao-next/internal/service"
 
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 )
 
 // CreateCardSecretBatchRequest 批量录入卡密请求
 type CreateCardSecretBatchRequest struct {
-	ProductID   uint     `json:"product_id" binding:"required"`
-	SKUID       uint     `json:"sku_id"`
-	Secrets     []string `json:"secrets" binding:"required"`
-	BatchNo     string   `json:"batch_no"`
-	Note        string   `json:"note"`
-	Deduplicate *bool    `json:"deduplicate"`
+	ProductID   uint            `json:"product_id" binding:"required"`
+	SKUID       uint            `json:"sku_id"`
+	Secrets     []string        `json:"secrets" binding:"required"`
+	BatchNo     string          `json:"batch_no"`
+	Note        string          `json:"note"`
+	UnitCost    json.RawMessage `json:"unit_cost"`
+	Deduplicate *bool           `json:"deduplicate"`
+}
+
+// UpdateCardSecretBatchRequest 更新卡密批次请求
+type UpdateCardSecretBatchRequest struct {
+	UnitCost json.RawMessage `json:"unit_cost"`
+	Note     *string         `json:"note"`
+}
+
+// UpdateCardSecretBatchProfitSettingsRequest 更新批次收益全局手续费率请求
+type UpdateCardSecretBatchProfitSettingsRequest struct {
+	PlatformFeeRate json.RawMessage `json:"platform_fee_rate" binding:"required"`
+}
+
+func parseOptionalDecimalJSON(raw json.RawMessage) (*decimal.Decimal, error) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return nil, nil
+	}
+	trimmed = strings.Trim(trimmed, "\"")
+	trimmed = strings.TrimSpace(trimmed)
+	if trimmed == "" {
+		return nil, nil
+	}
+	parsed, err := decimal.NewFromString(trimmed)
+	if err != nil {
+		return nil, err
+	}
+	return &parsed, nil
 }
 
 // UpdateCardSecretRequest 更新卡密请求
@@ -99,6 +130,14 @@ func (h *Handler) CreateCardSecretBatch(c *gin.Context) {
 		return
 	}
 
+	unitCost := decimal.Zero
+	if parsedCost, err := parseOptionalDecimalJSON(req.UnitCost); err != nil {
+		shared.RespondError(c, response.CodeBadRequest, "error.card_secret_invalid", nil)
+		return
+	} else if parsedCost != nil {
+		unitCost = *parsedCost
+	}
+
 	batch, created, err := h.CardSecretService.CreateCardSecretBatch(service.CreateCardSecretBatchInput{
 		ProductID:   req.ProductID,
 		SKUID:       req.SKUID,
@@ -106,6 +145,7 @@ func (h *Handler) CreateCardSecretBatch(c *gin.Context) {
 		BatchNo:     req.BatchNo,
 		Note:        req.Note,
 		Source:      constants.CardSecretSourceManual,
+		UnitCost:    unitCost,
 		AdminID:     adminID,
 		Deduplicate: req.Deduplicate,
 	})
@@ -159,6 +199,15 @@ func (h *Handler) ImportCardSecretCSV(c *gin.Context) {
 	}
 	batchNo := strings.TrimSpace(c.PostForm("batch_no"))
 	note := strings.TrimSpace(c.PostForm("note"))
+	unitCost := decimal.Zero
+	if rawUnitCost := strings.TrimSpace(c.PostForm("unit_cost")); rawUnitCost != "" {
+		parsedCost, err := decimal.NewFromString(rawUnitCost)
+		if err != nil {
+			shared.RespondError(c, response.CodeBadRequest, "error.card_secret_invalid", nil)
+			return
+		}
+		unitCost = parsedCost
+	}
 	deduplicate, err := shared.ParseOptionalBoolValue(c.PostForm("deduplicate"))
 	if err != nil {
 		shared.RespondError(c, response.CodeBadRequest, "error.card_secret_invalid", nil)
@@ -171,6 +220,7 @@ func (h *Handler) ImportCardSecretCSV(c *gin.Context) {
 		File:        file,
 		BatchNo:     batchNo,
 		Note:        note,
+		UnitCost:    unitCost,
 		AdminID:     adminID,
 		Deduplicate: deduplicate,
 	})
@@ -506,4 +556,130 @@ func (h *Handler) GetCardSecretTemplate(c *gin.Context) {
 	c.Header("Content-Type", "text/csv; charset=utf-8")
 	c.Header("Content-Disposition", "attachment; filename=\"card-secrets-template.csv\"")
 	c.String(200, content)
+}
+
+// UpdateCardSecretBatch 更新卡密批次（单张进货成本与备注）
+func (h *Handler) UpdateCardSecretBatch(c *gin.Context) {
+	batchID, err := shared.ParseParamUint(c, "id")
+	if err != nil {
+		shared.RespondError(c, response.CodeBadRequest, "error.card_secret_invalid", nil)
+		return
+	}
+	var req UpdateCardSecretBatchRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		shared.RespondBindError(c, err)
+		return
+	}
+	unitCost, err := parseOptionalDecimalJSON(req.UnitCost)
+	if err != nil {
+		shared.RespondError(c, response.CodeBadRequest, "error.card_secret_invalid", nil)
+		return
+	}
+	if unitCost == nil && req.Note == nil {
+		shared.RespondError(c, response.CodeBadRequest, "error.bad_request", nil)
+		return
+	}
+
+	summary, err := h.CardSecretService.UpdateCardSecretBatch(service.UpdateCardSecretBatchInput{
+		BatchID:  batchID,
+		UnitCost: unitCost,
+		Note:     req.Note,
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrNotFound):
+			shared.RespondError(c, response.CodeNotFound, "error.card_secret_not_found", nil)
+		case errors.Is(err, service.ErrCardSecretInvalid):
+			shared.RespondError(c, response.CodeBadRequest, "error.card_secret_invalid", nil)
+		default:
+			shared.RespondError(c, response.CodeInternal, "error.card_secret_update_failed", err)
+		}
+		return
+	}
+	response.Success(c, summary)
+}
+
+// GetCardSecretBatchProfits 跨商品获取卡密批次收益列表与汇总
+func (h *Handler) GetCardSecretBatchProfits(c *gin.Context) {
+	var productID uint
+	if raw := strings.TrimSpace(c.Query("product_id")); raw != "" {
+		parsed, err := shared.ParseQueryUint(raw, false)
+		if err != nil {
+			shared.RespondError(c, response.CodeBadRequest, "error.card_secret_invalid", nil)
+			return
+		}
+		productID = parsed
+	}
+	var skuID uint
+	if raw := strings.TrimSpace(c.Query("sku_id")); raw != "" {
+		parsed, err := shared.ParseQueryUint(raw, false)
+		if err != nil {
+			shared.RespondError(c, response.CodeBadRequest, "error.card_secret_invalid", nil)
+			return
+		}
+		skuID = parsed
+	}
+	batchNo := strings.TrimSpace(c.Query("batch_no"))
+	status := strings.TrimSpace(c.Query("status"))
+	page, pageSize := shared.ParsePagination(c)
+
+	items, overview, total, err := h.CardSecretService.ListBatchProfits(service.CardSecretBatchProfitListInput{
+		ProductID: productID,
+		SKUID:     skuID,
+		BatchNo:   batchNo,
+		Status:    status,
+		Page:      page,
+		PageSize:  pageSize,
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrCardSecretInvalid):
+			shared.RespondError(c, response.CodeBadRequest, "error.card_secret_invalid", nil)
+		default:
+			shared.RespondError(c, response.CodeInternal, "error.card_secret_batch_fetch_failed", err)
+		}
+		return
+	}
+
+	pagination := response.BuildPagination(page, pageSize, total)
+	response.Success(c, gin.H{
+		"items":      items,
+		"overview":   overview,
+		"pagination": pagination,
+	})
+}
+
+// GetCardSecretBatchProfitSettings 获取批次收益全局手续费率设置
+func (h *Handler) GetCardSecretBatchProfitSettings(c *gin.Context) {
+	setting, err := h.SettingService.GetCardSecretBatchProfitSetting()
+	if err != nil {
+		shared.RespondError(c, response.CodeInternal, "error.settings_fetch_failed", err)
+		return
+	}
+	response.Success(c, setting)
+}
+
+// UpdateCardSecretBatchProfitSettings 更新批次收益全局手续费率设置
+func (h *Handler) UpdateCardSecretBatchProfitSettings(c *gin.Context) {
+	var req UpdateCardSecretBatchProfitSettingsRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		shared.RespondBindError(c, err)
+		return
+	}
+	rate, err := parseOptionalDecimalJSON(req.PlatformFeeRate)
+	if err != nil || rate == nil {
+		shared.RespondError(c, response.CodeBadRequest, "error.card_secret_invalid", nil)
+		return
+	}
+	setting, err := h.SettingService.UpdateCardSecretBatchProfitSetting(*rate)
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrCardSecretInvalid):
+			shared.RespondError(c, response.CodeBadRequest, "error.card_secret_invalid", nil)
+		default:
+			shared.RespondError(c, response.CodeInternal, "error.settings_save_failed", err)
+		}
+		return
+	}
+	response.Success(c, setting)
 }

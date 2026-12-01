@@ -38,6 +38,8 @@ type CardSecretRepository interface {
 	ListByIDs(ids []uint) ([]models.CardSecret, error)
 	ListIDsByBatchID(batchID uint) ([]uint, error)
 	CountByBatchIDs(batchIDs []uint) ([]CardSecretBatchStatusCount, error)
+	ListUsedByBatchIDs(batchIDs []uint) ([]models.CardSecret, error)
+	ListUsedByOrderIDs(orderIDs []uint) ([]models.CardSecret, error)
 	ListByOrderAndStatus(orderID uint, status string) ([]models.CardSecret, error)
 	FindSoldBySecret(secret string) (*models.CardSecret, *models.Order, error)
 	// ListAvailableByProduct 在事务中按 product_id + (可选)sku_id + status=available 列出
@@ -498,4 +500,32 @@ func (r *GormCardSecretRepository) MarkUsed(ids []uint, orderID uint, usedAt tim
 			"updated_at":  usedAt,
 		})
 	return result.RowsAffected, result.Error
+}
+
+// ListUsedByBatchIDs 查询指定批次下已绑定订单的已售卡密
+func (r *GormCardSecretRepository) ListUsedByBatchIDs(batchIDs []uint) ([]models.CardSecret, error) {
+	if len(batchIDs) == 0 {
+		return []models.CardSecret{}, nil
+	}
+	var items []models.CardSecret
+	if err := r.db.Select("id", "product_id", "sku_id", "batch_id", "status", "order_id", "used_at").
+		Where("batch_id IN ? AND status = ? AND order_id IS NOT NULL AND order_id > 0", batchIDs, models.CardSecretStatusUsed).
+		Find(&items).Error; err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+// ListUsedByOrderIDs 查询指定订单列表下的所有已售卡密（用于跨批次精确分摊）
+func (r *GormCardSecretRepository) ListUsedByOrderIDs(orderIDs []uint) ([]models.CardSecret, error) {
+	if len(orderIDs) == 0 {
+		return []models.CardSecret{}, nil
+	}
+	var items []models.CardSecret
+	if err := r.db.Select("id", "product_id", "sku_id", "batch_id", "status", "order_id", "used_at").
+		Where("order_id IN ? AND status = ?", orderIDs, models.CardSecretStatusUsed).
+		Find(&items).Error; err != nil {
+		return nil, err
+	}
+	return items, nil
 }

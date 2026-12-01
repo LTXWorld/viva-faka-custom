@@ -32,12 +32,14 @@ type CardSecretBatchProfitOverview struct {
 	SoldOutBatches    int64        `json:"sold_out_batches"`
 	TotalCards        int64        `json:"total_cards"`
 	SoldCards         int64        `json:"sold_cards"`
+	OfflineSoldCards  int64        `json:"offline_sold_cards"`
 	AvailableCards    int64        `json:"available_cards"`
 	TotalCost         models.Money `json:"total_cost"`
 	GrossAmount       models.Money `json:"gross_amount"`
 	DiscountAmount    models.Money `json:"discount_amount"`
 	PaidAmount        models.Money `json:"paid_amount"`
 	RefundedAmount    models.Money `json:"refunded_amount"`
+	OfflineRevenue    models.Money `json:"offline_revenue"`
 	NetRevenue        models.Money `json:"net_revenue"`
 	PlatformFeeRate   models.Money `json:"platform_fee_rate"`
 	PlatformFeeAmount models.Money `json:"platform_fee_amount"`
@@ -137,6 +139,7 @@ func (s *CardSecretService) ListBatchProfits(input CardSecretBatchProfitListInpu
 		discountAmount = decimal.Zero
 		paidAmount     = decimal.Zero
 		refundedAmount = decimal.Zero
+		offlineRevenue = decimal.Zero
 		netRevenue     = decimal.Zero
 		platformFee    = decimal.Zero
 		realProfit     = decimal.Zero
@@ -148,12 +151,14 @@ func (s *CardSecretService) ListBatchProfits(input CardSecretBatchProfitListInpu
 		}
 		overview.TotalCards += item.TotalCount
 		overview.SoldCards += item.SoldCardCount
+		overview.OfflineSoldCards += item.OfflineSoldCount
 		overview.AvailableCards += item.AvailableCount
 		totalCost = totalCost.Add(item.TotalCost.Decimal)
 		grossAmount = grossAmount.Add(item.GrossAmount.Decimal)
 		discountAmount = discountAmount.Add(item.DiscountAmount.Decimal)
 		paidAmount = paidAmount.Add(item.PaidAmount.Decimal)
 		refundedAmount = refundedAmount.Add(item.RefundedAmount.Decimal)
+		offlineRevenue = offlineRevenue.Add(item.OfflineRevenue.Decimal)
 		netRevenue = netRevenue.Add(item.NetRevenue.Decimal)
 		platformFee = platformFee.Add(item.PlatformFeeAmount.Decimal)
 		realProfit = realProfit.Add(item.RealProfit.Decimal)
@@ -166,6 +171,7 @@ func (s *CardSecretService) ListBatchProfits(input CardSecretBatchProfitListInpu
 	overview.DiscountAmount = models.NewMoneyFromDecimal(discountAmount.Round(2))
 	overview.PaidAmount = models.NewMoneyFromDecimal(paidAmount.Round(2))
 	overview.RefundedAmount = models.NewMoneyFromDecimal(refundedAmount.Round(2))
+	overview.OfflineRevenue = models.NewMoneyFromDecimal(offlineRevenue.Round(2))
 	overview.NetRevenue = models.NewMoneyFromDecimal(netRevenue.Round(2))
 	overview.PlatformFeeAmount = models.NewMoneyFromDecimal(platformFee.Round(2))
 	overview.RealProfit = models.NewMoneyFromDecimal(realProfit.Round(2))
@@ -272,6 +278,11 @@ func (s *CardSecretService) notifyBatchSoldOut(batch models.CardSecretBatch) {
 	}
 	skuLabel := formatBatchSKULabel(summary.SKUCode, summary.SKUSpecValues, summary.SKUID)
 
+	onlineSoldCount := summary.SoldCardCount - summary.OfflineSoldCount
+	if onlineSoldCount < 0 {
+		onlineSoldCount = 0
+	}
+
 	data := models.JSON{
 		"product_id":          summary.ProductID,
 		"product_name":        productName,
@@ -281,6 +292,8 @@ func (s *CardSecretService) notifyBatchSoldOut(batch models.CardSecretBatch) {
 		"batch_no":            summary.BatchNo,
 		"total_count":         summary.TotalCount,
 		"sold_count":          summary.SoldCardCount,
+		"online_sold_count":   onlineSoldCount,
+		"offline_sold_count":  summary.OfflineSoldCount,
 		"used_count":          summary.UsedCount,
 		"sold_order_count":    summary.SoldOrderCount,
 		"unit_cost":           summary.UnitCost.String(),
@@ -289,6 +302,7 @@ func (s *CardSecretService) notifyBatchSoldOut(batch models.CardSecretBatch) {
 		"discount_amount":     summary.DiscountAmount.String(),
 		"paid_amount":         summary.PaidAmount.String(),
 		"refunded_amount":     summary.RefundedAmount.String(),
+		"offline_revenue":     summary.OfflineRevenue.String(),
 		"net_revenue":         summary.NetRevenue.String(),
 		"platform_fee_rate":   summary.PlatformFeeRate.String(),
 		"platform_fee_amount": summary.PlatformFeeAmount.String(),
@@ -389,15 +403,17 @@ func (s *CardSecretService) buildBatchSummaries(batches []models.CardSecretBatch
 		}
 	}
 
-	// 计算每个批次的订单销售与收益分摊
+	// 计算每个批次的订单销售与私下售卖收益分摊
 	type batchFinancial struct {
-		soldOrders map[uint]struct{}
-		soldCards  int64
-		gross      decimal.Decimal
-		discount   decimal.Decimal
-		paid       decimal.Decimal
-		refunded   decimal.Decimal
-		currency   string
+		soldOrders   map[uint]struct{}
+		soldCards    int64
+		offlineCards int64
+		offlineRev   decimal.Decimal
+		gross        decimal.Decimal
+		discount     decimal.Decimal
+		paid         decimal.Decimal
+		refunded     decimal.Decimal
+		currency     string
 	}
 	financialMap := make(map[uint]*batchFinancial, len(batchIDs))
 	getFin := func(batchID uint) *batchFinancial {
@@ -405,6 +421,7 @@ func (s *CardSecretService) buildBatchSummaries(batches []models.CardSecretBatch
 		if !ok {
 			f = &batchFinancial{
 				soldOrders: make(map[uint]struct{}),
+				offlineRev: decimal.Zero,
 				gross:      decimal.Zero,
 				discount:   decimal.Zero,
 				paid:       decimal.Zero,
@@ -415,18 +432,55 @@ func (s *CardSecretService) buildBatchSummaries(batches []models.CardSecretBatch
 		return f
 	}
 
+	resolveFallbackUnitPrice := func(productID, skuID uint) decimal.Decimal {
+		if skuID > 0 {
+			if sku, ok := skuMap[skuID]; ok && sku.PriceAmount.Decimal.GreaterThan(decimal.Zero) {
+				return sku.PriceAmount.Decimal.Round(2)
+			}
+		}
+		if p, ok := productMap[productID]; ok && p.PriceAmount.Decimal.GreaterThan(decimal.Zero) {
+			return p.PriceAmount.Decimal.Round(2)
+		}
+		return decimal.Zero
+	}
+
 	usedSecrets, err := s.secretRepo.ListUsedByBatchIDs(batchIDs)
 	if err != nil {
 		return nil, err
 	}
-	if len(usedSecrets) > 0 && s.orderRepo != nil {
+	if len(usedSecrets) > 0 {
 		orderIDSet := make(map[uint]struct{})
 		for _, sec := range usedSecrets {
 			if sec.OrderID != nil && *sec.OrderID > 0 {
 				orderIDSet[*sec.OrderID] = struct{}{}
+				continue
+			}
+			// 无关联订单的已使用卡密按私下售卖核算（0 手续费）
+			if sec.BatchID == nil || *sec.BatchID == 0 {
+				continue
+			}
+			fin := getFin(*sec.BatchID)
+			fin.soldCards++
+			fin.offlineCards++
+			fallbackPrice := resolveFallbackUnitPrice(sec.ProductID, sec.SKUID)
+			saleAmount := fallbackPrice
+			if sec.OfflineSaleAmount != nil {
+				saleAmount = sec.OfflineSaleAmount.Decimal.Round(2)
+				if saleAmount.LessThan(decimal.Zero) {
+					saleAmount = decimal.Zero
+				}
+			}
+			grossUnit := fallbackPrice
+			if grossUnit.LessThan(saleAmount) {
+				grossUnit = saleAmount
+			}
+			fin.offlineRev = fin.offlineRev.Add(saleAmount)
+			fin.gross = fin.gross.Add(grossUnit)
+			if disc := grossUnit.Sub(saleAmount); disc.GreaterThan(decimal.Zero) {
+				fin.discount = fin.discount.Add(disc)
 			}
 		}
-		if len(orderIDSet) > 0 {
+		if len(orderIDSet) > 0 && s.orderRepo != nil {
 			orderIDs := make([]uint, 0, len(orderIDSet))
 			for oid := range orderIDSet {
 				orderIDs = append(orderIDs, oid)
@@ -523,21 +577,27 @@ func (s *CardSecretService) buildBatchSummaries(batches []models.CardSecretBatch
 		discount := decimal.Zero
 		paid := decimal.Zero
 		refunded := decimal.Zero
+		offlineRev := decimal.Zero
 		soldOrderCount := int64(0)
 		soldCardCount := int64(0)
+		offlineSoldCount := int64(0)
 		currency := defaultCurrency
 		if fin != nil {
 			gross = fin.gross.Round(2)
 			discount = fin.discount.Round(2)
 			paid = fin.paid.Round(2)
 			refunded = fin.refunded.Round(2)
+			offlineRev = fin.offlineRev.Round(2)
 			soldOrderCount = int64(len(fin.soldOrders))
 			soldCardCount = fin.soldCards
+			offlineSoldCount = fin.offlineCards
 			if fin.currency != "" {
 				currency = fin.currency
 			}
 		}
-		netRevenue := paid.Sub(refunded).Round(2)
+		// 有效实收 = (线上订单实付 - 退款) + 私下售卖实收（0手续费）
+		netRevenue := paid.Sub(refunded).Add(offlineRev).Round(2)
+		// 平台手续费仅按线上订单实付金额扣除，私下售卖不扣手续费
 		platformFee := decimal.Zero
 		if feeRate.GreaterThan(decimal.Zero) && paid.GreaterThan(decimal.Zero) {
 			platformFee = paid.Mul(feeRate).Div(hundred).Round(2)
@@ -580,6 +640,8 @@ func (s *CardSecretService) buildBatchSummaries(batches []models.CardSecretBatch
 			UsedCount:         c.used,
 			SoldOrderCount:    soldOrderCount,
 			SoldCardCount:     soldCardCount,
+			OfflineSoldCount:  offlineSoldCount,
+			OfflineRevenue:    models.NewMoneyFromDecimal(offlineRev),
 			UnitCost:          models.NewMoneyFromDecimal(unitCost),
 			TotalCost:         models.NewMoneyFromDecimal(totalCost),
 			GrossAmount:       models.NewMoneyFromDecimal(gross),

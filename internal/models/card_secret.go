@@ -19,9 +19,10 @@ type CardSecret struct {
 	SKUID      uint           `gorm:"column:sku_id;not null;default:0;index:idx_card_secret_reserve" json:"sku_id"` // SKU ID
 	BatchID    *uint          `gorm:"index" json:"batch_id,omitempty"`                                              // 批次ID
 	Secret     string         `gorm:"type:text;not null" json:"secret"`                                             // 卡密内容
-	Status     string         `gorm:"not null;index:idx_card_secret_reserve" json:"status"`                         // 状态（available/used）
-	OrderID    *uint          `gorm:"index" json:"order_id,omitempty"`                                              // 关联订单ID
-	ReservedAt *time.Time     `gorm:"index" json:"reserved_at"`                                                     // 占用时间
+	Status            string         `gorm:"not null;index:idx_card_secret_reserve" json:"status"`                         // 状态（available/used）
+	OrderID           *uint          `gorm:"index" json:"order_id,omitempty"`                                              // 关联订单ID
+	OfflineSaleAmount *Money         `gorm:"type:decimal(20,2)" json:"offline_sale_amount,omitempty"`                      // 私下售卖实收金额（无订单已用卡密；为空时按商品/SKU当前售价核算，0手续费）
+	ReservedAt        *time.Time     `gorm:"index" json:"reserved_at"`                                                     // 占用时间
 	UsedAt     *time.Time     `gorm:"index" json:"used_at"`                                                         // 使用时间
 	CreatedAt  time.Time      `gorm:"index" json:"created_at"`                                                      // 创建时间
 	UpdatedAt  time.Time      `gorm:"index" json:"updated_at"`                                                      // 更新时间

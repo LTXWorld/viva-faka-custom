@@ -57,8 +57,9 @@ func parseOptionalDecimalJSON(raw json.RawMessage) (*decimal.Decimal, error) {
 
 // UpdateCardSecretRequest 更新卡密请求
 type UpdateCardSecretRequest struct {
-	Secret *string `json:"secret"`
-	Status *string `json:"status"`
+	Secret            *string         `json:"secret"`
+	Status            *string         `json:"status"`
+	OfflineSaleAmount json.RawMessage `json:"offline_sale_amount"`
 }
 
 // CardSecretQueryRequest 卡密查询条件
@@ -73,10 +74,11 @@ type CardSecretQueryRequest struct {
 
 // BatchUpdateCardSecretStatusRequest 批量更新卡密状态请求
 type BatchUpdateCardSecretStatusRequest struct {
-	IDs     []uint                  `json:"ids"`
-	BatchID uint                    `json:"batch_id"`
-	Filter  *CardSecretQueryRequest `json:"filter"`
-	Status  string                  `json:"status" binding:"required"`
+	IDs               []uint                  `json:"ids"`
+	BatchID           uint                    `json:"batch_id"`
+	Filter            *CardSecretQueryRequest `json:"filter"`
+	Status            string                  `json:"status" binding:"required"`
+	OfflineSaleAmount json.RawMessage         `json:"offline_sale_amount"`
 }
 
 // BatchDeleteCardSecretRequest 批量删除卡密请求
@@ -96,12 +98,13 @@ type ExportCardSecretRequest struct {
 
 // ExportAvailableCardSecretRequest 可用卡密出库导出请求
 type ExportAvailableCardSecretRequest struct {
-	ProductID         uint   `json:"product_id" binding:"required"`
-	SKUID             uint   `json:"sku_id"`
-	BatchID           uint   `json:"batch_id"`
-	Limit             int    `json:"limit" binding:"required"`
-	Format            string `json:"format" binding:"required"`
-	DeleteAfterExport bool   `json:"delete_after_export"`
+	ProductID         uint            `json:"product_id" binding:"required"`
+	SKUID             uint            `json:"sku_id"`
+	BatchID           uint            `json:"batch_id"`
+	Limit             int             `json:"limit" binding:"required"`
+	Format            string          `json:"format" binding:"required"`
+	DeleteAfterExport bool            `json:"delete_after_export"`
+	OfflineSaleAmount json.RawMessage `json:"offline_sale_amount"`
 }
 
 func buildCardSecretListInput(filter *CardSecretQueryRequest) service.ListCardSecretInput {
@@ -338,12 +341,22 @@ func (h *Handler) UpdateCardSecret(c *gin.Context) {
 	if req.Status != nil {
 		status = *req.Status
 	}
-	if strings.TrimSpace(secret) == "" && strings.TrimSpace(status) == "" {
+	offlineSaleProvided := len(req.OfflineSaleAmount) > 0
+	var offlineSaleAmount *decimal.Decimal
+	if offlineSaleProvided {
+		parsed, err := parseOptionalDecimalJSON(req.OfflineSaleAmount)
+		if err != nil {
+			shared.RespondError(c, response.CodeBadRequest, "error.card_secret_invalid", nil)
+			return
+		}
+		offlineSaleAmount = parsed
+	}
+	if strings.TrimSpace(secret) == "" && strings.TrimSpace(status) == "" && !offlineSaleProvided {
 		shared.RespondError(c, response.CodeBadRequest, "error.bad_request", nil)
 		return
 	}
 
-	item, err := h.CardSecretService.UpdateCardSecret(rawID, secret, status)
+	item, err := h.CardSecretService.UpdateCardSecretWithOfflineSale(rawID, secret, status, offlineSaleProvided, offlineSaleAmount)
 	if err != nil {
 		switch {
 		case errors.Is(err, service.ErrNotFound):
@@ -369,7 +382,13 @@ func (h *Handler) BatchUpdateCardSecretStatus(c *gin.Context) {
 		return
 	}
 
-	rows, err := h.CardSecretService.BatchUpdateCardSecretStatus(req.IDs, req.BatchID, buildCardSecretListInput(req.Filter), req.Status)
+	offlineSaleAmount, err := parseOptionalDecimalJSON(req.OfflineSaleAmount)
+	if err != nil {
+		shared.RespondError(c, response.CodeBadRequest, "error.card_secret_invalid", nil)
+		return
+	}
+
+	rows, err := h.CardSecretService.BatchUpdateCardSecretStatusWithOfflineSale(req.IDs, req.BatchID, buildCardSecretListInput(req.Filter), req.Status, offlineSaleAmount)
 	if err != nil {
 		switch {
 		case errors.Is(err, service.ErrCardSecretInvalid):
@@ -453,6 +472,12 @@ func (h *Handler) ExportAvailableCardSecrets(c *gin.Context) {
 		return
 	}
 
+	offlineSaleAmount, err := parseOptionalDecimalJSON(req.OfflineSaleAmount)
+	if err != nil {
+		shared.RespondError(c, response.CodeBadRequest, "error.card_secret_invalid", nil)
+		return
+	}
+
 	result, err := h.CardSecretService.ExportAvailableCardSecrets(service.ExportAvailableCardSecretInput{
 		ProductID:         req.ProductID,
 		SKUID:             req.SKUID,
@@ -460,6 +485,7 @@ func (h *Handler) ExportAvailableCardSecrets(c *gin.Context) {
 		Limit:             req.Limit,
 		Format:            req.Format,
 		DeleteAfterExport: req.DeleteAfterExport,
+		OfflineSaleAmount: offlineSaleAmount,
 	})
 	if err != nil {
 		switch {

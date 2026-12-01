@@ -224,15 +224,15 @@ func NotificationCenterDefaultSetting() NotificationCenterSetting {
 			CardSecretBatchSoldOut: NotificationSceneTemplate{
 				ZHCN: NotificationLocalizedTemplate{
 					Title: "卡密批次售罄收益播报",
-					Body:  "商品：{{product_name}}\n规格：{{sku_label}}\n批次号：{{batch_no}}\n销量：{{sold_count}} / {{total_count}}（已售罄）\n单张成本：{{unit_cost}} {{currency}}\n批次总成本：{{total_cost}} {{currency}}\n订单原价：{{gross_amount}} {{currency}}\n优惠总额：{{discount_amount}} {{currency}}\n实付总额：{{paid_amount}} {{currency}}\n退款总额：{{refunded_amount}} {{currency}}\n平台手续费({{platform_fee_rate}}%)：{{platform_fee_amount}} {{currency}}\n真实净利润：{{real_profit}} {{currency}}（利润率 {{profit_margin}}%）",
+					Body:  "商品：{{product_name}}\n规格：{{sku_label}}\n批次号：{{batch_no}}\n销量：{{sold_count}} / {{total_count}}（线上 {{online_sold_count}} / 私下 {{offline_sold_count}}，已售罄）\n单张成本：{{unit_cost}} {{currency}}\n批次总成本：{{total_cost}} {{currency}}\n线上实付：{{paid_amount}} {{currency}}（优惠 {{discount_amount}} / 退款 {{refunded_amount}}）\n私下实收（0手续费）：{{offline_revenue}} {{currency}}\n平台手续费({{platform_fee_rate}}%)：{{platform_fee_amount}} {{currency}}\n真实净利润：{{real_profit}} {{currency}}（利润率 {{profit_margin}}%）",
 				},
 				ZHTW: NotificationLocalizedTemplate{
 					Title: "卡密批次售罄收益播報",
-					Body:  "商品：{{product_name}}\n規格：{{sku_label}}\n批次號：{{batch_no}}\n銷量：{{sold_count}} / {{total_count}}（已售罄）\n單張成本：{{unit_cost}} {{currency}}\n批次總成本：{{total_cost}} {{currency}}\n訂單原價：{{gross_amount}} {{currency}}\n優惠總額：{{discount_amount}} {{currency}}\n實付總額：{{paid_amount}} {{currency}}\n退款總額：{{refunded_amount}} {{currency}}\n平台手續費({{platform_fee_rate}}%)：{{platform_fee_amount}} {{currency}}\n真實淨利潤：{{real_profit}} {{currency}}（利潤率 {{profit_margin}}%）",
+					Body:  "商品：{{product_name}}\n規格：{{sku_label}}\n批次號：{{batch_no}}\n銷量：{{sold_count}} / {{total_count}}（線上 {{online_sold_count}} / 私下 {{offline_sold_count}}，已售罄）\n單張成本：{{unit_cost}} {{currency}}\n批次總成本：{{total_cost}} {{currency}}\n線上實付：{{paid_amount}} {{currency}}（優惠 {{discount_amount}} / 退款 {{refunded_amount}}）\n私下實收（0手續費）：{{offline_revenue}} {{currency}}\n平台手續費({{platform_fee_rate}}%)：{{platform_fee_amount}} {{currency}}\n真實淨利潤：{{real_profit}} {{currency}}（利潤率 {{profit_margin}}%）",
 				},
 				ENUS: NotificationLocalizedTemplate{
 					Title: "Card Secret Batch Sold Out Report",
-					Body:  "Product: {{product_name}}\nSKU: {{sku_label}}\nBatch No: {{batch_no}}\nSold: {{sold_count}} / {{total_count}} (Sold Out)\nUnit Cost: {{unit_cost}} {{currency}}\nTotal Cost: {{total_cost}} {{currency}}\nGross Amount: {{gross_amount}} {{currency}}\nDiscount: {{discount_amount}} {{currency}}\nPaid Amount: {{paid_amount}} {{currency}}\nRefunded: {{refunded_amount}} {{currency}}\nPlatform Fee ({{platform_fee_rate}}%): {{platform_fee_amount}} {{currency}}\nReal Profit: {{real_profit}} {{currency}} (Margin {{profit_margin}}%)",
+					Body:  "Product: {{product_name}}\nSKU: {{sku_label}}\nBatch No: {{batch_no}}\nSold: {{sold_count}} / {{total_count}} (Online {{online_sold_count}} / Offline {{offline_sold_count}}, Sold Out)\nUnit Cost: {{unit_cost}} {{currency}}\nTotal Cost: {{total_cost}} {{currency}}\nOnline Paid: {{paid_amount}} {{currency}} (Discount {{discount_amount}} / Refund {{refunded_amount}})\nOffline Revenue (0% Fee): {{offline_revenue}} {{currency}}\nPlatform Fee ({{platform_fee_rate}}%): {{platform_fee_amount}} {{currency}}\nReal Profit: {{real_profit}} {{currency}} (Margin {{profit_margin}}%)",
 				},
 			},
 		},

@@ -53,6 +53,7 @@ type CardSecretRepository interface {
 	GetByID(id uint) (*models.CardSecret, error)
 	Update(secret *models.CardSecret) error
 	BatchUpdateStatus(ids []uint, status string, updatedAt time.Time) (int64, error)
+	BatchUpdateStatusWithOfflineSale(ids []uint, status string, offlineSaleAmount *models.Money, updatedAt time.Time) (int64, error)
 	BatchDeleteByIDs(ids []uint) (int64, error)
 	CountByProduct(productID, skuID uint) (int64, int64, int64, error)
 	CountAvailable(productID, skuID uint) (int64, error)
@@ -502,18 +503,58 @@ func (r *GormCardSecretRepository) MarkUsed(ids []uint, orderID uint, usedAt tim
 	return result.RowsAffected, result.Error
 }
 
-// ListUsedByBatchIDs 查询指定批次下已绑定订单的已售卡密
+// ListUsedByBatchIDs 查询指定批次下所有已使用卡密（包含线上订单售出与私下售出）
 func (r *GormCardSecretRepository) ListUsedByBatchIDs(batchIDs []uint) ([]models.CardSecret, error) {
 	if len(batchIDs) == 0 {
 		return []models.CardSecret{}, nil
 	}
 	var items []models.CardSecret
-	if err := r.db.Select("id", "product_id", "sku_id", "batch_id", "status", "order_id", "used_at").
-		Where("batch_id IN ? AND status = ? AND order_id IS NOT NULL AND order_id > 0", batchIDs, models.CardSecretStatusUsed).
+	if err := r.db.Select("id", "product_id", "sku_id", "batch_id", "status", "order_id", "offline_sale_amount", "used_at").
+		Where("batch_id IN ? AND status = ?", batchIDs, models.CardSecretStatusUsed).
 		Find(&items).Error; err != nil {
 		return nil, err
 	}
 	return items, nil
+}
+
+// BatchUpdateStatusWithOfflineSale 批量更新卡密状态，并可选记录私下售卖实收金额
+func (r *GormCardSecretRepository) BatchUpdateStatusWithOfflineSale(ids []uint, status string, offlineSaleAmount *models.Money, updatedAt time.Time) (int64, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	updates := map[string]interface{}{
+		"status":     status,
+		"updated_at": updatedAt,
+	}
+	switch status {
+	case models.CardSecretStatusAvailable:
+		updates["order_id"] = nil
+		updates["reserved_at"] = nil
+		updates["used_at"] = nil
+		updates["offline_sale_amount"] = nil
+	case models.CardSecretStatusReserved:
+		updates["reserved_at"] = updatedAt
+		updates["used_at"] = nil
+		updates["offline_sale_amount"] = nil
+	case models.CardSecretStatusUsed:
+		updates["used_at"] = updatedAt
+		updates["reserved_at"] = nil
+	}
+
+	result := r.db.Model(&models.CardSecret{}).
+		Where("id IN ?", ids).
+		Updates(updates)
+	if result.Error != nil {
+		return 0, result.Error
+	}
+	if status == models.CardSecretStatusUsed && offlineSaleAmount != nil {
+		if err := r.db.Model(&models.CardSecret{}).
+			Where("id IN ? AND (order_id IS NULL OR order_id = 0)", ids).
+			Update("offline_sale_amount", *offlineSaleAmount).Error; err != nil {
+			return result.RowsAffected, err
+		}
+	}
+	return result.RowsAffected, nil
 }
 
 // ListUsedByOrderIDs 查询指定订单列表下的所有已售卡密（用于跨批次精确分摊）

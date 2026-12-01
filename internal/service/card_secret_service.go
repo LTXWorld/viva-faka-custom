@@ -221,6 +221,7 @@ type ExportAvailableCardSecretInput struct {
 	Limit             int
 	Format            string
 	DeleteAfterExport bool
+	OfflineSaleAmount *decimal.Decimal
 }
 
 // ExportAvailableCardSecretResult 可用卡密出库导出结果。
@@ -292,9 +293,50 @@ func (s *CardSecretService) BatchUpdateCardSecretStatus(ids []uint, batchID uint
 	if err != nil {
 		return 0, err
 	}
-	rows, err := s.secretRepo.BatchUpdateStatus(normalizedIDs, normalizedStatus, time.Now())
+	return s.batchUpdateCardSecretStatusWithOfflineSale(normalizedIDs, normalizedStatus, nil)
+}
+
+// BatchUpdateCardSecretStatusWithOfflineSale 批量更新卡密状态（可选记录私下售卖实收金额）
+func (s *CardSecretService) BatchUpdateCardSecretStatusWithOfflineSale(ids []uint, batchID uint, filter ListCardSecretInput, status string, offlineSaleAmount *decimal.Decimal) (int64, error) {
+	normalizedStatus := strings.TrimSpace(status)
+	switch normalizedStatus {
+	case models.CardSecretStatusAvailable, models.CardSecretStatusReserved, models.CardSecretStatusUsed:
+	default:
+		return 0, ErrCardSecretInvalid
+	}
+	var saleMoney *models.Money
+	if offlineSaleAmount != nil {
+		val := offlineSaleAmount.Round(2)
+		if val.LessThan(decimal.Zero) {
+			return 0, ErrCardSecretInvalid
+		}
+		m := models.NewMoneyFromDecimal(val)
+		saleMoney = &m
+	}
+	normalizedIDs, err := s.resolveBatchTargetCardSecretIDs(ids, batchID, filter)
+	if err != nil {
+		return 0, err
+	}
+	return s.batchUpdateCardSecretStatusWithOfflineSale(normalizedIDs, normalizedStatus, saleMoney)
+}
+
+func (s *CardSecretService) batchUpdateCardSecretStatusWithOfflineSale(normalizedIDs []uint, normalizedStatus string, saleMoney *models.Money) (int64, error) {
+	var affectedBatchIDs []uint
+	if normalizedStatus == models.CardSecretStatusUsed && len(normalizedIDs) > 0 {
+		if items, err := s.secretRepo.ListByIDs(normalizedIDs); err == nil {
+			for _, item := range items {
+				if item.BatchID != nil && *item.BatchID > 0 {
+					affectedBatchIDs = append(affectedBatchIDs, *item.BatchID)
+				}
+			}
+		}
+	}
+	rows, err := s.secretRepo.BatchUpdateStatusWithOfflineSale(normalizedIDs, normalizedStatus, saleMoney, time.Now())
 	if err != nil {
 		return 0, ErrCardSecretUpdateFailed
+	}
+	if normalizedStatus == models.CardSecretStatusUsed && rows > 0 && len(affectedBatchIDs) > 0 {
+		s.CheckAndNotifySoldOutBatches(affectedBatchIDs)
 	}
 	return rows, nil
 }
@@ -343,7 +385,18 @@ func (s *CardSecretService) ExportAvailableCardSecrets(input ExportAvailableCard
 		return nil, err
 	}
 
+	var saleMoney *models.Money
+	if input.OfflineSaleAmount != nil {
+		val := input.OfflineSaleAmount.Round(2)
+		if val.LessThan(decimal.Zero) {
+			return nil, ErrCardSecretInvalid
+		}
+		m := models.NewMoneyFromDecimal(val)
+		saleMoney = &m
+	}
+
 	var result *ExportAvailableCardSecretResult
+	var affectedBatchIDs []uint
 	err = s.secretRepo.Transaction(func(tx *gorm.DB) error {
 		secretRepo := s.secretRepo.WithTx(tx)
 		items, err := secretRepo.ListAvailableByProductBatchForUpdate(input.ProductID, input.SKUID, input.BatchID, input.Limit)
@@ -365,6 +418,9 @@ func (s *CardSecretService) ExportAvailableCardSecrets(input ExportAvailableCard
 		ids := make([]uint, 0, len(items))
 		for _, item := range items {
 			ids = append(ids, item.ID)
+			if item.BatchID != nil && *item.BatchID > 0 {
+				affectedBatchIDs = append(affectedBatchIDs, *item.BatchID)
+			}
 		}
 
 		var affected int64
@@ -374,7 +430,7 @@ func (s *CardSecretService) ExportAvailableCardSecrets(input ExportAvailableCard
 				return ErrCardSecretDeleteFailed
 			}
 		} else {
-			affected, err = secretRepo.BatchUpdateStatus(ids, models.CardSecretStatusUsed, time.Now())
+			affected, err = secretRepo.BatchUpdateStatusWithOfflineSale(ids, models.CardSecretStatusUsed, saleMoney, time.Now())
 			if err != nil {
 				return ErrCardSecretUpdateFailed
 			}
@@ -395,6 +451,9 @@ func (s *CardSecretService) ExportAvailableCardSecrets(input ExportAvailableCard
 	})
 	if err != nil {
 		return nil, err
+	}
+	if !input.DeleteAfterExport && len(affectedBatchIDs) > 0 {
+		s.CheckAndNotifySoldOutBatches(affectedBatchIDs)
 	}
 	return result, nil
 }
@@ -534,6 +593,11 @@ func (s *CardSecretService) resolveBatchTargetCardSecretIDs(ids []uint, batchID 
 
 // UpdateCardSecret 更新卡密
 func (s *CardSecretService) UpdateCardSecret(id uint, secret, status string) (*models.CardSecret, error) {
+	return s.UpdateCardSecretWithOfflineSale(id, secret, status, false, nil)
+}
+
+// UpdateCardSecretWithOfflineSale 更新卡密（支持设置/清空私下售卖实收金额，状态改为已用时触发批次售罄检查）
+func (s *CardSecretService) UpdateCardSecretWithOfflineSale(id uint, secret, status string, offlineSaleProvided bool, offlineSaleAmount *decimal.Decimal) (*models.CardSecret, error) {
 	if id == 0 {
 		return nil, ErrCardSecretInvalid
 	}
@@ -548,18 +612,49 @@ func (s *CardSecretService) UpdateCardSecret(id uint, secret, status string) (*m
 	if trimmedSecret != "" {
 		item.Secret = trimmedSecret
 	}
+	now := time.Now()
 	trimmedStatus := strings.TrimSpace(status)
 	if trimmedStatus != "" {
 		switch trimmedStatus {
-		case models.CardSecretStatusAvailable, models.CardSecretStatusReserved, models.CardSecretStatusUsed:
+		case models.CardSecretStatusAvailable:
 			item.Status = trimmedStatus
+			item.OrderID = nil
+			item.ReservedAt = nil
+			item.UsedAt = nil
+			item.OfflineSaleAmount = nil
+		case models.CardSecretStatusReserved:
+			item.Status = trimmedStatus
+			item.ReservedAt = &now
+			item.UsedAt = nil
+			item.OfflineSaleAmount = nil
+		case models.CardSecretStatusUsed:
+			item.Status = trimmedStatus
+			item.ReservedAt = nil
+			if item.UsedAt == nil {
+				item.UsedAt = &now
+			}
 		default:
 			return nil, ErrCardSecretInvalid
 		}
 	}
-	item.UpdatedAt = time.Now()
+	if offlineSaleProvided && (item.OrderID == nil || *item.OrderID == 0) {
+		if offlineSaleAmount == nil {
+			item.OfflineSaleAmount = nil
+		} else {
+			val := offlineSaleAmount.Round(2)
+			if val.LessThan(decimal.Zero) {
+				return nil, ErrCardSecretInvalid
+			}
+			m := models.NewMoneyFromDecimal(val)
+			item.OfflineSaleAmount = &m
+		}
+	}
+	item.UpdatedAt = now
 	if err := s.secretRepo.Update(item); err != nil {
 		return nil, ErrCardSecretUpdateFailed
+	}
+	if item.Status == models.CardSecretStatusUsed && item.BatchID != nil && *item.BatchID > 0 {
+		s.CheckAndNotifySoldOutBatches([]uint{*item.BatchID})
 	}
 	return item, nil
 }
@@ -591,6 +686,8 @@ type CardSecretBatchSummary struct {
 	UsedCount         int64        `json:"used_count"`
 	SoldOrderCount    int64        `json:"sold_order_count"`
 	SoldCardCount     int64        `json:"sold_card_count"`
+	OfflineSoldCount  int64        `json:"offline_sold_count"`
+	OfflineRevenue    models.Money `json:"offline_revenue"`
 	UnitCost          models.Money `json:"unit_cost"`
 	TotalCost         models.Money `json:"total_cost"`
 	GrossAmount       models.Money `json:"gross_amount"`

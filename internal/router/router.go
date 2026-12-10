@@ -408,6 +408,7 @@ func SetupRouter(cfg *config.Config, c *provider.Container) *gin.Engine {
 				authorized.GET("/card-secrets/stats", adminHandler.GetCardSecretStats)
 				authorized.GET("/card-secrets/batches", adminHandler.GetCardSecretBatches)
 				authorized.PUT("/card-secrets/batches/:id", adminHandler.UpdateCardSecretBatch)
+				authorized.POST("/card-secrets/batches/:id/sync-vault", adminHandler.SyncCardSecretBatchToVault)
 				authorized.GET("/card-secrets/batch-profits", adminHandler.GetCardSecretBatchProfits)
 				authorized.GET("/card-secrets/batch-profit-settings", adminHandler.GetCardSecretBatchProfitSettings)
 				authorized.PUT("/card-secrets/batch-profit-settings", adminHandler.UpdateCardSecretBatchProfitSettings)

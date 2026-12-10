@@ -14,9 +14,13 @@ type CardSecretBatch struct {
 	BatchNo           string         `gorm:"uniqueIndex;not null" json:"batch_no"`                     // 批次号
 	Source            string         `gorm:"not null" json:"source"`                                   // 来源（manual/csv）
 	TotalCount        int            `gorm:"not null" json:"total_count"`                              // 总数量
-	UnitCost          Money          `gorm:"type:decimal(20,2);not null;default:0" json:"unit_cost"`   // 单张进货成本
-	SoldOutNotifiedAt *time.Time     `gorm:"index" json:"sold_out_notified_at,omitempty"`              // 批次售罄通知发送时间
-	Note              string         `gorm:"type:text" json:"note"`                                    // 备注
+	UnitCost           Money          `gorm:"type:decimal(20,2);not null;default:0" json:"unit_cost"`                       // 单张进货成本
+	SoldOutNotifiedAt  *time.Time     `gorm:"index" json:"sold_out_notified_at,omitempty"`                                  // 批次售罄通知发送时间
+	VaultSyncedAt      *time.Time     `gorm:"index" json:"vault_synced_at,omitempty"`                                       // 最近同步到小金库时间
+	VaultSyncedAmount  *Money         `gorm:"type:decimal(20,2)" json:"vault_synced_amount,omitempty"`                      // 最近同步到小金库的净利润金额
+	VaultTransactionID string         `gorm:"type:varchar(128);not null;default:''" json:"vault_transaction_id,omitempty"`  // 小金库流水ID
+	VaultSyncError     string         `gorm:"type:text" json:"vault_sync_error,omitempty"`                                  // 最近同步到小金库失败信息
+	Note               string         `gorm:"type:text" json:"note"`                                                        // 备注
 	CreatedBy         *uint          `gorm:"index" json:"created_by,omitempty"`                        // 创建管理员ID
 	CreatedAt         time.Time      `gorm:"index" json:"created_at"`                                  // 创建时间
 	UpdatedAt         time.Time      `gorm:"index" json:"updated_at"`                                  // 更新时间

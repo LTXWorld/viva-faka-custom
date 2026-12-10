@@ -56,6 +56,7 @@ func BuiltinRoleSeeds() []RoleSeed {
 				{Object: "/admin/card-secrets/stats", Action: "GET"},
 				{Object: "/admin/card-secrets/batches", Action: "GET"},
 				{Object: "/admin/card-secrets/batches/:id", Action: "PUT"},
+				{Object: "/admin/card-secrets/batches/:id/sync-vault", Action: "POST"},
 				{Object: "/admin/card-secrets/batch-profits", Action: "GET"},
 				{Object: "/admin/card-secrets/batch-profit-settings", Action: "*"},
 				{Object: "/admin/card-secrets/template", Action: "GET"},

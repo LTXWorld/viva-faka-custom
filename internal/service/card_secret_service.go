@@ -8,6 +8,7 @@ import (
 	"io"
 	"math/rand"
 	"mime/multipart"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -29,6 +30,7 @@ type CardSecretService struct {
 	orderRepo           repository.OrderRepository
 	settingService      *SettingService
 	notificationService *NotificationService
+	vaultHTTPClient     *http.Client
 }
 
 // NewCardSecretService 创建卡密库存服务
@@ -700,9 +702,13 @@ type CardSecretBatchSummary struct {
 	RealProfit        models.Money `json:"real_profit"`
 	ProfitMargin      string       `json:"profit_margin"`
 	Currency          string       `json:"currency"`
-	IsSoldOut         bool         `json:"is_sold_out"`
-	SoldOutNotifiedAt *time.Time   `json:"sold_out_notified_at,omitempty"`
-	CreatedAt         time.Time    `json:"created_at"`
+	IsSoldOut          bool          `json:"is_sold_out"`
+	SoldOutNotifiedAt  *time.Time    `json:"sold_out_notified_at,omitempty"`
+	VaultSyncedAt      *time.Time    `json:"vault_synced_at,omitempty"`
+	VaultSyncedAmount  *models.Money `json:"vault_synced_amount,omitempty"`
+	VaultTransactionID string        `json:"vault_transaction_id,omitempty"`
+	VaultSyncError     string        `json:"vault_sync_error,omitempty"`
+	CreatedAt          time.Time     `json:"created_at"`
 }
 
 // GetStats 获取库存统计

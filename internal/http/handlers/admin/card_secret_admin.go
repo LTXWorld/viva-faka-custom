@@ -33,9 +33,15 @@ type UpdateCardSecretBatchRequest struct {
 	Note     *string         `json:"note"`
 }
 
-// UpdateCardSecretBatchProfitSettingsRequest 更新批次收益全局手续费率请求
+// UpdateCardSecretBatchProfitSettingsRequest 更新批次收益全局手续费率与小金库同步设置请求
 type UpdateCardSecretBatchProfitSettingsRequest struct {
-	PlatformFeeRate json.RawMessage `json:"platform_fee_rate" binding:"required"`
+	PlatformFeeRate    json.RawMessage `json:"platform_fee_rate"`
+	VaultSyncEnabled   *bool           `json:"vault_sync_enabled"`
+	VaultEndpointURL   *string         `json:"vault_endpoint_url"`
+	VaultAPIToken      *string         `json:"vault_api_token"`
+	ClearVaultAPIToken bool            `json:"clear_vault_api_token"`
+	VaultSubCategory   *string         `json:"vault_sub_category"`
+	VaultAccount       *string         `json:"vault_account"`
 }
 
 func parseOptionalDecimalJSON(raw json.RawMessage) (*decimal.Decimal, error) {
@@ -685,7 +691,7 @@ func (h *Handler) GetCardSecretBatchProfitSettings(c *gin.Context) {
 	response.Success(c, setting)
 }
 
-// UpdateCardSecretBatchProfitSettings 更新批次收益全局手续费率设置
+// UpdateCardSecretBatchProfitSettings 更新批次收益全局手续费率与小金库同步设置
 func (h *Handler) UpdateCardSecretBatchProfitSettings(c *gin.Context) {
 	var req UpdateCardSecretBatchProfitSettingsRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -693,11 +699,19 @@ func (h *Handler) UpdateCardSecretBatchProfitSettings(c *gin.Context) {
 		return
 	}
 	rate, err := parseOptionalDecimalJSON(req.PlatformFeeRate)
-	if err != nil || rate == nil {
+	if err != nil {
 		shared.RespondError(c, response.CodeBadRequest, "error.card_secret_invalid", nil)
 		return
 	}
-	setting, err := h.SettingService.UpdateCardSecretBatchProfitSetting(*rate)
+	setting, err := h.SettingService.UpdateCardSecretBatchProfitSettingWithVault(service.UpdateCardSecretBatchProfitSettingInput{
+		PlatformFeeRate:    rate,
+		VaultSyncEnabled:   req.VaultSyncEnabled,
+		VaultEndpointURL:   req.VaultEndpointURL,
+		VaultAPIToken:      req.VaultAPIToken,
+		ClearVaultAPIToken: req.ClearVaultAPIToken,
+		VaultSubCategory:   req.VaultSubCategory,
+		VaultAccount:       req.VaultAccount,
+	})
 	if err != nil {
 		switch {
 		case errors.Is(err, service.ErrCardSecretInvalid):
@@ -708,4 +722,30 @@ func (h *Handler) UpdateCardSecretBatchProfitSettings(c *gin.Context) {
 		return
 	}
 	response.Success(c, setting)
+}
+
+// SyncCardSecretBatchToVault 手动同步指定卡密批次的真实净利润到小金库
+func (h *Handler) SyncCardSecretBatchToVault(c *gin.Context) {
+	batchID, err := shared.ParseParamUint(c, "id")
+	if err != nil {
+		shared.RespondError(c, response.CodeBadRequest, "error.card_secret_invalid", nil)
+		return
+	}
+	result, err := h.CardSecretService.SyncBatchProfitToVault(c.Request.Context(), batchID)
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrNotFound):
+			shared.RespondError(c, response.CodeNotFound, "error.card_secret_not_found", nil)
+		case errors.Is(err, service.ErrCardSecretInvalid):
+			shared.RespondError(c, response.CodeBadRequest, "error.card_secret_invalid", nil)
+		case errors.Is(err, service.ErrVaultSyncNotConfigured):
+			response.Error(c, response.CodeBadRequest, "请先配置小金库同步地址与 API Token")
+		case errors.Is(err, service.ErrVaultSyncFailed):
+			response.Error(c, response.CodeInternal, err.Error())
+		default:
+			shared.RespondError(c, response.CodeInternal, "error.card_secret_update_failed", err)
+		}
+		return
+	}
+	response.Success(c, result)
 }

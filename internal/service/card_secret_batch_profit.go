@@ -251,6 +251,7 @@ func (s *CardSecretService) CheckAndNotifySoldOutBatches(batchIDs []uint) {
 		}
 		batch.SoldOutNotifiedAt = &now
 		s.notifyBatchSoldOut(*batch)
+		s.tryAutoSyncSoldOutBatchToVault(*batch)
 	}
 }
 
@@ -654,9 +655,13 @@ func (s *CardSecretService) buildBatchSummaries(batches []models.CardSecretBatch
 			RealProfit:        models.NewMoneyFromDecimal(realProfit),
 			ProfitMargin:      profitMargin,
 			Currency:          currency,
-			IsSoldOut:         isSoldOut,
-			SoldOutNotifiedAt: item.SoldOutNotifiedAt,
-			CreatedAt:         item.CreatedAt,
+			IsSoldOut:          isSoldOut,
+			SoldOutNotifiedAt:  item.SoldOutNotifiedAt,
+			VaultSyncedAt:      item.VaultSyncedAt,
+			VaultSyncedAmount:  item.VaultSyncedAmount,
+			VaultTransactionID: item.VaultTransactionID,
+			VaultSyncError:     item.VaultSyncError,
+			CreatedAt:          item.CreatedAt,
 		})
 	}
 	return result, nil

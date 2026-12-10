@@ -1,0 +1,30 @@
+internal/authz/bootstrap.go
+  h_b3aa7b09bfcb9f 59
+internal/http/handlers/admin/card_secret_admin.go
+  h_b3aa7b09bfcb9f 36,38-44,694,702,706-714,726-751
+internal/models/card_secret_batch.go
+  h_b3aa7b09bfcb9f 17-23
+internal/router/router.go
+  h_b3aa7b09bfcb9f 411
+internal/service/card_secret_batch_profit.go
+  h_b3aa7b09bfcb9f 254,658-664
+internal/service/card_secret_batch_profit_setting.go
+  h_b3aa7b09bfcb9f 17-22,25,27-44,51-55,75,77-116,118-123,125-133,135,138-143,147,154-161,163-169,171-174,176-187,189-190
+internal/service/card_secret_batch_vault_sync.go
+  h_b3aa7b09bfcb9f 1-288
+internal/service/card_secret_batch_vault_sync_test.go
+  h_b3aa7b09bfcb9f 1-181
+internal/service/card_secret_service.go
+  h_b3aa7b09bfcb9f 11,33,705-711
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "726652981099db077c41baadf21b805818db3076",
+  "prompts": {},
+  "humans": {
+    "h_b3aa7b09bfcb9f": {
+      "author": "lutao <lutao@xunlei.com>"
+    }
+  }
+}

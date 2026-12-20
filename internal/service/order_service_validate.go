@@ -97,58 +97,81 @@ func (s *OrderService) buildOrderResult(input orderCreateParams) (*orderBuildRes
 
 		productCurrency := currency
 		basePrice := sku.PriceAmount.Decimal.Round(2)
+		rawCustomPrice := strings.TrimSpace(item.CustomUnitPrice)
 
-		// 1. 计算活动价
-		priceCarrier := *product
-		priceCarrier.PriceAmount = sku.PriceAmount
-		promotion, promoUnitPrice, err := promotionService.ApplyPromotion(&priceCarrier, item.Quantity)
-		if err != nil {
-			return nil, err
-		}
-		promoUnitPriceAmount := promoUnitPrice.Decimal.Round(2)
-
-		// 2. 活动价与批发价取更优单价，避免两个商品级阶梯价叠加造成不可预期折扣。
-		unitPriceAmount := promoUnitPriceAmount
-		promotionDiscount := decimal.Zero
-		if promotion != nil && basePrice.GreaterThan(promoUnitPriceAmount) {
-			promotionDiscount = basePrice.Sub(promoUnitPriceAmount).
-				Mul(decimal.NewFromInt(int64(item.Quantity))).
-				Round(2)
-		}
-
-		wholesaleMatchQuantity := productQuantityTotals[item.ProductID]
-		if wholesaleMatchQuantity <= 0 {
-			wholesaleMatchQuantity = item.Quantity
-		}
-		wholesaleUnitPrice, wholesaleDiscount, wholesaleMatched := ResolveWholesaleUnitPriceWithMatchQuantity(product, basePrice, wholesaleMatchQuantity, item.Quantity)
-		if wholesaleMatched && wholesaleUnitPrice.LessThan(unitPriceAmount) {
-			unitPriceAmount = wholesaleUnitPrice
-			promotion = nil
+		var (
+			promotion         *models.Promotion
+			unitPriceAmount   decimal.Decimal
 			promotionDiscount = decimal.Zero
-			wholesaleDiscountAmount = wholesaleDiscountAmount.Add(wholesaleDiscount).Round(2)
-		} else if promotionDiscount.GreaterThan(decimal.Zero) {
-			promotionDiscountAmount = promotionDiscountAmount.Add(promotionDiscount).Round(2)
 			wholesaleDiscount = decimal.Zero
-		} else {
-			wholesaleDiscount = decimal.Zero
-		}
+			itemMemberDiscount = decimal.Zero
+		)
 
-		// 3. 在已命中的商品级优惠单价基础上应用会员价。
-		itemMemberDiscount := decimal.Zero
-		if userMemberLevelID > 0 && s.memberLevelService != nil {
-			memberUnitPrice, _ := s.memberLevelService.ResolveMemberPrice(userMemberLevelID, product.ID, sku.ID, unitPriceAmount)
-			if memberUnitPrice.LessThan(unitPriceAmount) {
-				itemMemberDiscount = unitPriceAmount.Sub(memberUnitPrice).
+		if rawCustomPrice != "" {
+			parsedCustomPrice, parseErr := decimal.NewFromString(rawCustomPrice)
+			maxAllowedCustomPrice := decimal.NewFromInt(100000)
+			if parseErr != nil ||
+				!parsedCustomPrice.Equal(parsedCustomPrice.Round(2)) ||
+				parsedCustomPrice.LessThan(basePrice) ||
+				parsedCustomPrice.GreaterThan(maxAllowedCustomPrice) {
+				return nil, ErrProductPriceInvalid
+			}
+			basePrice = parsedCustomPrice.Round(2)
+			unitPriceAmount = basePrice
+		} else {
+			// 1. 计算活动价
+			priceCarrier := *product
+			priceCarrier.PriceAmount = sku.PriceAmount
+			var promoUnitPrice models.Money
+			promotion, promoUnitPrice, err = promotionService.ApplyPromotion(&priceCarrier, item.Quantity)
+			if err != nil {
+				return nil, err
+			}
+			promoUnitPriceAmount := promoUnitPrice.Decimal.Round(2)
+
+			// 2. 活动价与批发价取更优单价，避免两个商品级阶梯价叠加造成不可预期折扣。
+			unitPriceAmount = promoUnitPriceAmount
+			if promotion != nil && basePrice.GreaterThan(promoUnitPriceAmount) {
+				promotionDiscount = basePrice.Sub(promoUnitPriceAmount).
 					Mul(decimal.NewFromInt(int64(item.Quantity))).
 					Round(2)
-				memberDiscountAmount = memberDiscountAmount.Add(itemMemberDiscount).Round(2)
-				unitPriceAmount = memberUnitPrice
 			}
-		}
 
-		// 4. 兼容活动规则命中但未形成实际优惠的情况
-		if promotion != nil && promotionDiscount.IsZero() && !basePrice.GreaterThan(promoUnitPriceAmount) {
-			promotion = nil
+			wholesaleMatchQuantity := productQuantityTotals[item.ProductID]
+			if wholesaleMatchQuantity <= 0 {
+				wholesaleMatchQuantity = item.Quantity
+			}
+			var wholesaleUnitPrice decimal.Decimal
+			var wholesaleMatched bool
+			wholesaleUnitPrice, wholesaleDiscount, wholesaleMatched = ResolveWholesaleUnitPriceWithMatchQuantity(product, basePrice, wholesaleMatchQuantity, item.Quantity)
+			if wholesaleMatched && wholesaleUnitPrice.LessThan(unitPriceAmount) {
+				unitPriceAmount = wholesaleUnitPrice
+				promotion = nil
+				promotionDiscount = decimal.Zero
+				wholesaleDiscountAmount = wholesaleDiscountAmount.Add(wholesaleDiscount).Round(2)
+			} else if promotionDiscount.GreaterThan(decimal.Zero) {
+				promotionDiscountAmount = promotionDiscountAmount.Add(promotionDiscount).Round(2)
+				wholesaleDiscount = decimal.Zero
+			} else {
+				wholesaleDiscount = decimal.Zero
+			}
+
+			// 3. 在已命中的商品级优惠单价基础上应用会员价。
+			if userMemberLevelID > 0 && s.memberLevelService != nil {
+				memberUnitPrice, _ := s.memberLevelService.ResolveMemberPrice(userMemberLevelID, product.ID, sku.ID, unitPriceAmount)
+				if memberUnitPrice.LessThan(unitPriceAmount) {
+					itemMemberDiscount = unitPriceAmount.Sub(memberUnitPrice).
+						Mul(decimal.NewFromInt(int64(item.Quantity))).
+						Round(2)
+					memberDiscountAmount = memberDiscountAmount.Add(itemMemberDiscount).Round(2)
+					unitPriceAmount = memberUnitPrice
+				}
+			}
+
+			// 4. 兼容活动规则命中但未形成实际优惠的情况
+			if promotion != nil && promotionDiscount.IsZero() && !basePrice.GreaterThan(promoUnitPriceAmount) {
+				promotion = nil
+			}
 		}
 
 		if unitPriceAmount.LessThanOrEqual(decimal.Zero) || productCurrency == "" {
@@ -396,16 +419,21 @@ func mergeCreateOrderItems(items []CreateOrderItem) ([]CreateOrderItem, error) {
 		if item.ProductID == 0 || item.Quantity <= 0 {
 			return nil, ErrInvalidOrderItem
 		}
+		customPrice := strings.TrimSpace(item.CustomUnitPrice)
 		key := buildOrderItemKey(item.ProductID, item.SKUID)
 		if idx, ok := indexMap[key]; ok {
+			if merged[idx].CustomUnitPrice != customPrice {
+				return nil, ErrInvalidOrderItem
+			}
 			merged[idx].Quantity += item.Quantity
 			continue
 		}
 		indexMap[key] = len(merged)
 		merged = append(merged, CreateOrderItem{
-			ProductID: item.ProductID,
-			SKUID:     item.SKUID,
-			Quantity:  item.Quantity,
+			ProductID:       item.ProductID,
+			SKUID:           item.SKUID,
+			Quantity:        item.Quantity,
+			CustomUnitPrice: customPrice,
 		})
 	}
 	return merged, nil

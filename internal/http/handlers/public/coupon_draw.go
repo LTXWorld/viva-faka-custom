@@ -56,14 +56,5 @@ func (h *Handler) ClaimGuestCouponDraw(c *gin.Context) {
 }
 
 func couponDrawOrderItems(request []OrderItemRequest) []service.CreateOrderItem {
-	items := make([]service.CreateOrderItem, 0, len(request))
-	for _, item := range request {
-		items = append(items, service.CreateOrderItem{
-			ProductID:       item.ProductID,
-			SKUID:           item.SKUID,
-			Quantity:        item.Quantity,
-			FulfillmentType: item.FulfillmentType,
-		})
-	}
-	return items
+	return toCreateOrderItems(request)
 }

@@ -101,6 +101,21 @@ type OrderItemRequest struct {
 	SKUID           uint   `json:"sku_id"`
 	Quantity        int    `json:"quantity" binding:"required"`
 	FulfillmentType string `json:"fulfillment_type"`
+	CustomUnitPrice string `json:"custom_unit_price"`
+}
+
+func toCreateOrderItems(reqItems []OrderItemRequest) []service.CreateOrderItem {
+	items := make([]service.CreateOrderItem, 0, len(reqItems))
+	for _, item := range reqItems {
+		items = append(items, service.CreateOrderItem{
+			ProductID:       item.ProductID,
+			SKUID:           item.SKUID,
+			Quantity:        item.Quantity,
+			FulfillmentType: item.FulfillmentType,
+			CustomUnitPrice: item.CustomUnitPrice,
+		})
+	}
+	return items
 }
 
 // CreateOrderRequest 创建订单请求
@@ -134,15 +149,7 @@ func (h *Handler) PreviewOrder(c *gin.Context) {
 		return
 	}
 
-	var items []service.CreateOrderItem
-	for _, item := range req.Items {
-		items = append(items, service.CreateOrderItem{
-			ProductID:       item.ProductID,
-			SKUID:           item.SKUID,
-			Quantity:        item.Quantity,
-			FulfillmentType: item.FulfillmentType,
-		})
-	}
+	items := toCreateOrderItems(req.Items)
 
 	preview, err := h.OrderService.PreviewOrder(service.CreateOrderInput{
 		UserID:              uid,
@@ -261,15 +268,7 @@ func (h *Handler) CreateOrder(c *gin.Context) {
 		return
 	}
 
-	var items []service.CreateOrderItem
-	for _, item := range req.Items {
-		items = append(items, service.CreateOrderItem{
-			ProductID:       item.ProductID,
-			SKUID:           item.SKUID,
-			Quantity:        item.Quantity,
-			FulfillmentType: item.FulfillmentType,
-		})
-	}
+	items := toCreateOrderItems(req.Items)
 
 	order, err := h.OrderService.CreateOrder(service.CreateOrderInput{
 		UserID:              uid,
@@ -318,15 +317,7 @@ func (h *Handler) CreateOrderAndPay(c *gin.Context) {
 		return
 	}
 
-	var items []service.CreateOrderItem
-	for _, item := range req.Items {
-		items = append(items, service.CreateOrderItem{
-			ProductID:       item.ProductID,
-			SKUID:           item.SKUID,
-			Quantity:        item.Quantity,
-			FulfillmentType: item.FulfillmentType,
-		})
-	}
+	items := toCreateOrderItems(req.Items)
 
 	order, err := h.OrderService.CreateOrder(service.CreateOrderInput{
 		UserID:              uid,

@@ -1347,3 +1347,91 @@ func TestBuildOrderResultRejectsZeroTotalAmountAfterCoupon(t *testing.T) {
 		t.Fatalf("expected invalid order amount, got: %v", err)
 	}
 }
+
+func TestBuildOrderResultCustomUnitPrice(t *testing.T) {
+	dsn := fmt.Sprintf("file:custom_unit_price_%d?mode=memory&cache=shared", time.Now().UnixNano())
+	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open sqlite failed: %v", err)
+	}
+	if err := db.AutoMigrate(&models.Category{}, &models.Product{}, &models.ProductSKU{}, &models.Promotion{}); err != nil {
+		t.Fatalf("auto migrate failed: %v", err)
+	}
+
+	now := time.Now()
+	category := models.Category{
+		Slug:      "gpt-cat",
+		NameJSON:  models.JSON{"zh-CN": "GPT"},
+		SortOrder: 1,
+		CreatedAt: now,
+	}
+	if err := db.Create(&category).Error; err != nil {
+		t.Fatalf("create category failed: %v", err)
+	}
+
+	product := models.Product{
+		CategoryID:      category.ID,
+		Slug:            "gpt-plus",
+		TitleJSON:       models.JSON{"zh-CN": "ChatGPT Plus"},
+		PriceAmount:     models.NewMoneyFromDecimal(decimal.NewFromInt(129)),
+		WholesalePrices: models.WholesalePriceTiers{{MinQuantity: 3, UnitPrice: models.NewMoneyFromDecimal(decimal.NewFromInt(126))}},
+		PurchaseType:    constants.ProductPurchaseGuest,
+		FulfillmentType: constants.FulfillmentTypeAuto,
+		IsActive:        true,
+		CreatedAt:       now,
+		UpdatedAt:       now,
+	}
+	if err := db.Create(&product).Error; err != nil {
+		t.Fatalf("create product failed: %v", err)
+	}
+
+	sku := models.ProductSKU{
+		ProductID:   product.ID,
+		SKUCode:     models.DefaultSKUCode,
+		PriceAmount: models.NewMoneyFromDecimal(decimal.NewFromInt(129)),
+		IsActive:    true,
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	}
+	if err := db.Create(&sku).Error; err != nil {
+		t.Fatalf("create sku failed: %v", err)
+	}
+
+	svc := NewOrderService(OrderServiceOptions{
+		ProductRepo:    repository.NewProductRepository(db),
+		ProductSKURepo: repository.NewProductSKURepository(db),
+		PromotionRepo:  repository.NewPromotionRepository(db),
+		ExpireMinutes:  15,
+	})
+
+	// 1. Higher custom price (e.g. 140 for invoice) succeeds and overrides wholesale discounts
+	res, err := svc.buildOrderResult(orderCreateParams{
+		IsGuest:       true,
+		GuestEmail:    "buyer@gmail.com",
+		GuestPassword: "secret",
+		Items: []CreateOrderItem{
+			{ProductID: product.ID, SKUID: sku.ID, Quantity: 3, CustomUnitPrice: "140.00"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("expected custom higher price to succeed, got: %v", err)
+	}
+	if !res.TotalAmount.Equal(decimal.NewFromInt(420)) {
+		t.Fatalf("expected total 420.00, got %s", res.TotalAmount.String())
+	}
+
+	// 2. Lower custom price (e.g. 128.99 < 129) must be rejected
+	for _, invalidPrice := range []string{"128.99", "0.01", "-10", "abc", "140.123", "100001"} {
+		_, err = svc.buildOrderResult(orderCreateParams{
+			IsGuest:       true,
+			GuestEmail:    "buyer@gmail.com",
+			GuestPassword: "secret",
+			Items: []CreateOrderItem{
+				{ProductID: product.ID, SKUID: sku.ID, Quantity: 1, CustomUnitPrice: invalidPrice},
+			},
+		})
+		if !errors.Is(err, ErrProductPriceInvalid) {
+			t.Fatalf("expected ErrProductPriceInvalid for %q, got: %v", invalidPrice, err)
+		}
+	}
+}

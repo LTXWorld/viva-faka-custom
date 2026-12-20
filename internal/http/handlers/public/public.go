@@ -752,15 +752,7 @@ func (h *Handler) CreateGuestOrder(c *gin.Context) {
 			}
 		}
 	}
-	var items []service.CreateOrderItem
-	for _, item := range req.Items {
-		items = append(items, service.CreateOrderItem{
-			ProductID:       item.ProductID,
-			SKUID:           item.SKUID,
-			Quantity:        item.Quantity,
-			FulfillmentType: item.FulfillmentType,
-		})
-	}
+	items := toCreateOrderItems(req.Items)
 	order, err := h.OrderService.CreateGuestOrder(service.CreateGuestOrderInput{
 		Email:               req.Email,
 		OrderPassword:       req.OrderPassword,
@@ -823,15 +815,7 @@ func (h *Handler) CreateGuestOrderAndPay(c *gin.Context) {
 			}
 		}
 	}
-	var items []service.CreateOrderItem
-	for _, item := range req.Items {
-		items = append(items, service.CreateOrderItem{
-			ProductID:       item.ProductID,
-			SKUID:           item.SKUID,
-			Quantity:        item.Quantity,
-			FulfillmentType: item.FulfillmentType,
-		})
-	}
+	items := toCreateOrderItems(req.Items)
 	order, err := h.OrderService.CreateGuestOrder(service.CreateGuestOrderInput{
 		Email:               req.Email,
 		OrderPassword:       req.OrderPassword,
@@ -912,15 +896,7 @@ func (h *Handler) PreviewGuestOrder(c *gin.Context) {
 		shared.RespondBindError(c, err)
 		return
 	}
-	var items []service.CreateOrderItem
-	for _, item := range req.Items {
-		items = append(items, service.CreateOrderItem{
-			ProductID:       item.ProductID,
-			SKUID:           item.SKUID,
-			Quantity:        item.Quantity,
-			FulfillmentType: item.FulfillmentType,
-		})
-	}
+	items := toCreateOrderItems(req.Items)
 	preview, err := h.OrderService.PreviewGuestOrder(service.CreateGuestOrderInput{
 		Email:               req.Email,
 		OrderPassword:       req.OrderPassword,

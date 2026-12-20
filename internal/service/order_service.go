@@ -135,6 +135,7 @@ type CreateOrderItem struct {
 	SKUID           uint
 	Quantity        int
 	FulfillmentType string
+	CustomUnitPrice string
 }
 
 // childOrderPlan 子订单计划数据

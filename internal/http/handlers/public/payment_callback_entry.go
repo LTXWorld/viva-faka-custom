@@ -1,6 +1,9 @@
 package public
 
 import (
+	"bytes"
+	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -40,16 +43,26 @@ func (h *Handler) PaymentCallback(c *gin.Context) {
 	if handled := h.HandleBepusdtCallback(c); handled {
 		return
 	}
+	emptyProbe, bodySize := inspectEmptyCallbackProbe(c)
+	rawQuery := ""
+	if c.Request != nil && c.Request.URL != nil {
+		rawQuery = truncateCallbackLogValue(c.Request.URL.RawQuery)
+	}
 	shared.RequestLog(c).Warnw("payment_callback_unrecognized",
 		"method", c.Request.Method,
 		"client_ip", c.ClientIP(),
 		"content_type", strings.TrimSpace(c.GetHeader("Content-Type")),
+		"raw_query", rawQuery,
+		"body_size", bodySize,
+		"suppressed_alert", emptyProbe,
 	)
-	h.enqueuePaymentExceptionAlert(c, models.JSON{
-		"alert_type":  "callback_unrecognized",
-		"alert_level": "warning",
-		"message":     "支付回调请求无法匹配已支持的回调格式",
-	})
+	if !emptyProbe {
+		h.enqueuePaymentExceptionAlert(c, models.JSON{
+			"alert_type":  "callback_unrecognized",
+			"alert_level": "warning",
+			"message":     "支付回调请求无法匹配已支持的回调格式",
+		})
+	}
 	c.AbortWithStatus(http.StatusNotFound)
 }
 
@@ -133,19 +146,66 @@ func callbackRawFormForLog(form map[string][]string) map[string]interface{} {
 	return result
 }
 
+func inspectEmptyCallbackProbe(c *gin.Context) (bool, int) {
+	if c == nil || c.Request == nil {
+		return false, 0
+	}
+	hasQuery := c.Request.URL != nil && strings.TrimSpace(c.Request.URL.RawQuery) != ""
+	var body []byte
+	if c.Request.Body != nil {
+		var err error
+		body, err = io.ReadAll(c.Request.Body)
+		if err != nil {
+			return false, 0
+		}
+		c.Request.Body = io.NopCloser(bytes.NewBuffer(body))
+	}
+	hasBody := len(bytes.TrimSpace(body)) > 0
+	return !hasQuery && !hasBody, len(body)
+}
+
+func appendPaymentCallbackAlertContext(message, method, path, clientIP string) string {
+	message = strings.TrimSpace(message)
+	parts := make([]string, 0, 2)
+	requestDesc := strings.TrimSpace(strings.TrimSpace(method) + " " + strings.TrimSpace(path))
+	if requestDesc != "" {
+		parts = append(parts, fmt.Sprintf("请求：%s", requestDesc))
+	}
+	if ip := strings.TrimSpace(clientIP); ip != "" {
+		parts = append(parts, fmt.Sprintf("来源IP：%s", ip))
+	}
+	if len(parts) == 0 {
+		return message
+	}
+	contextText := strings.Join(parts, "，")
+	if message == "" {
+		return contextText
+	}
+	return fmt.Sprintf("%s（%s）", message, contextText)
+}
+
 func (h *Handler) enqueuePaymentExceptionAlert(c *gin.Context, data models.JSON) {
 	if h == nil || h.Container == nil || h.NotificationService == nil {
 		return
 	}
+	method := strings.TrimSpace(c.Request.Method)
+	path := ""
+	if c.Request != nil && c.Request.URL != nil {
+		path = strings.TrimSpace(c.Request.URL.Path)
+	}
+	clientIP := strings.TrimSpace(c.ClientIP())
 	payload := models.JSON{
 		"source":      constants.NotificationBizTypePaymentCallback,
-		"method":      strings.TrimSpace(c.Request.Method),
-		"path":        strings.TrimSpace(c.Request.URL.Path),
-		"client_ip":   strings.TrimSpace(c.ClientIP()),
+		"method":      method,
+		"path":        path,
+		"client_ip":   clientIP,
 		"occurred_at": time.Now().Format("2006-01-02 15:04:05"),
 	}
 	for key, value := range data {
 		payload[key] = value
+	}
+	if msg, ok := payload["message"].(string); ok {
+		payload["message"] = appendPaymentCallbackAlertContext(msg, method, path, clientIP)
 	}
 	if err := h.NotificationService.Enqueue(service.NotificationEnqueueInput{
 		EventType: constants.NotificationEventExceptionAlert,

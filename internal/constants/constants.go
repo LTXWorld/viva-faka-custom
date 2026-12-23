@@ -424,6 +424,7 @@ const (
 	SettingFieldSiteCurrency           = "currency"
 	SettingFieldCardRedeemURL          = "card_redeem_url"
 	SettingFieldCardRedeemRules        = "card_redeem_rules"
+	SettingFieldGPTResetCardNotice     = "gpt_reset_card_notice"
 	SettingFieldPaymentExpireMinutes   = "payment_expire_minutes"
 
 	SettingKeyNavConfig = "nav_config"

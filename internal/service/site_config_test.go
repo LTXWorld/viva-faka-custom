@@ -105,3 +105,78 @@ func TestNormalizeSiteConfig(t *testing.T) {
 		t.Fatalf("missing rules should preserve existing providers: %#v", got)
 	}
 }
+
+func TestNormalizeGPTResetCardNotice(t *testing.T) {
+	t.Run("nil returns disabled default", func(t *testing.T) {
+		got, err := NormalizeGPTResetCardNotice(nil)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got.Enabled || got.Status != "upcoming" {
+			t.Fatalf("unexpected default notice: %#v", got)
+		}
+	})
+
+	t.Run("enabled requires title", func(t *testing.T) {
+		_, err := NormalizeGPTResetCardNotice(map[string]interface{}{
+			"enabled": true,
+			"status":  "upcoming",
+			"title":   "   ",
+		})
+		if err == nil {
+			t.Fatal("expected error when enabled without title")
+		}
+	})
+
+	t.Run("rejects invalid expected_date", func(t *testing.T) {
+		_, err := NormalizeGPTResetCardNotice(map[string]interface{}{
+			"enabled":       true,
+			"status":        "upcoming",
+			"title":         "Tibo 预告重置卡",
+			"expected_date": "2026/12/28",
+		})
+		if err == nil {
+			t.Fatal("expected error for invalid expected_date format")
+		}
+	})
+
+	t.Run("normalizes valid payload and auto fills updated_at", func(t *testing.T) {
+		got, err := NormalizeGPTResetCardNotice(map[string]interface{}{
+			"enabled":       true,
+			"status":        "UNKNOWN",
+			"title":         "  Tibo 预告近期发放重置卡  ",
+			"expected_date": " 2026-12-28 ",
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !got.Enabled || got.Status != "info" || got.Title != "Tibo 预告近期发放重置卡" {
+			t.Fatalf("unexpected normalized notice: %#v", got)
+		}
+		if got.ExpectedDate != "2026-12-28" {
+			t.Fatalf("unexpected expected_date: %q", got.ExpectedDate)
+		}
+		if got.UpdatedAt == "" {
+			t.Fatal("expected updated_at to be populated automatically")
+		}
+	})
+
+	t.Run("site config normalizes gpt_reset_card_notice", func(t *testing.T) {
+		config := map[string]interface{}{
+			constants.SettingFieldGPTResetCardNotice: map[string]interface{}{
+				"enabled":       true,
+				"status":        "upcoming",
+				"title":         "官方预告近期发重置卡",
+				"expected_date": "2026-12-28",
+				"updated_at":    "2026-12-23T15:00:00+08:00",
+			},
+		}
+		if err := NormalizeSiteConfig(config); err != nil {
+			t.Fatalf("NormalizeSiteConfig() error = %v", err)
+		}
+		got, ok := config[constants.SettingFieldGPTResetCardNotice].(GPTResetCardNotice)
+		if !ok || !got.Enabled || got.Status != "upcoming" || got.ExpectedDate != "2026-12-28" || got.UpdatedAt != "2026-12-23T07:00:00Z" {
+			t.Fatalf("unexpected notice in site config: %#v", config[constants.SettingFieldGPTResetCardNotice])
+		}
+	})
+}

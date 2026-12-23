@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/dujiao-next/internal/constants"
 )
@@ -14,6 +16,85 @@ const cardRedeemURLMaxLength = 500
 
 const cardRedeemRulesMaxCount = 100
 const cardRedeemPrefixMaxLength = 128
+
+const (
+	gptResetCardNoticeTitleMaxRunes = 160
+)
+
+var gptResetCardNoticeStatuses = map[string]struct{}{
+	"upcoming": {},
+	"active":   {},
+	"info":     {},
+	"ended":    {},
+}
+
+// GPTResetCardNotice configures the storefront GPT reset-card status banner.
+type GPTResetCardNotice struct {
+	Enabled      bool   `json:"enabled"`
+	Status       string `json:"status"`
+	Title        string `json:"title"`
+	ExpectedDate string `json:"expected_date"`
+	UpdatedAt    string `json:"updated_at"`
+}
+
+// DefaultGPTResetCardNotice returns a disabled default notice.
+func DefaultGPTResetCardNotice() GPTResetCardNotice {
+	return GPTResetCardNotice{
+		Enabled: false,
+		Status:  "upcoming",
+	}
+}
+
+// NormalizeGPTResetCardNotice validates and normalizes the GPT reset-card notice payload.
+func NormalizeGPTResetCardNotice(raw interface{}) (GPTResetCardNotice, error) {
+	if raw == nil {
+		return DefaultGPTResetCardNotice(), nil
+	}
+	data, err := json.Marshal(raw)
+	if err != nil {
+		return GPTResetCardNotice{}, fmt.Errorf("GPT 重置卡动态配置格式无效")
+	}
+	var notice GPTResetCardNotice
+	if err := json.Unmarshal(data, &notice); err != nil {
+		return GPTResetCardNotice{}, fmt.Errorf("GPT 重置卡动态配置格式无效")
+	}
+
+	notice.Status = strings.ToLower(strings.TrimSpace(notice.Status))
+	if _, ok := gptResetCardNoticeStatuses[notice.Status]; !ok {
+		notice.Status = "info"
+	}
+
+	notice.Title = strings.TrimSpace(notice.Title)
+	if utf8.RuneCountInString(notice.Title) > gptResetCardNoticeTitleMaxRunes {
+		return GPTResetCardNotice{}, fmt.Errorf("GPT 重置卡动态摘要不能超过 %d 个字符", gptResetCardNoticeTitleMaxRunes)
+	}
+	if notice.Enabled && notice.Title == "" {
+		return GPTResetCardNotice{}, fmt.Errorf("启用 GPT 重置卡动态提醒时必须填写一句话摘要")
+	}
+
+	notice.ExpectedDate = strings.TrimSpace(notice.ExpectedDate)
+	if notice.ExpectedDate != "" {
+		parsedDate, parseErr := time.Parse("2006-01-02", notice.ExpectedDate)
+		if parseErr != nil {
+			return GPTResetCardNotice{}, fmt.Errorf("预计发放日期格式必须为 YYYY-MM-DD")
+		}
+		notice.ExpectedDate = parsedDate.Format("2006-01-02")
+	}
+
+	updatedAt := strings.TrimSpace(notice.UpdatedAt)
+	if updatedAt != "" {
+		if parsed, parseErr := time.Parse(time.RFC3339, updatedAt); parseErr == nil {
+			notice.UpdatedAt = parsed.UTC().Format(time.RFC3339)
+		} else {
+			notice.UpdatedAt = ""
+		}
+	}
+	if notice.UpdatedAt == "" && notice.Title != "" {
+		notice.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	}
+
+	return notice, nil
+}
 
 // CardRedeemRule maps a case-insensitive card prefix to a redemption website.
 type CardRedeemRule struct {
@@ -110,5 +191,13 @@ func NormalizeSiteConfig(value map[string]interface{}) error {
 		return err
 	}
 	value[constants.SettingFieldCardRedeemRules] = rules
+
+	if rawNotice, hasNotice := value[constants.SettingFieldGPTResetCardNotice]; hasNotice {
+		notice, noticeErr := NormalizeGPTResetCardNotice(rawNotice)
+		if noticeErr != nil {
+			return noticeErr
+		}
+		value[constants.SettingFieldGPTResetCardNotice] = notice
+	}
 	return nil
 }

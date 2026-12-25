@@ -347,6 +347,7 @@ func (c *Container) initServices() {
 	c.PaymentService.SetDownstreamCallbackService(c.DownstreamCallbackService)
 	c.FulfillmentService.SetDownstreamCallbackService(c.DownstreamCallbackService)
 	c.CardSecretService.SetOrderRepository(c.OrderRepo)
+	c.CardSecretService.SetPaymentRepository(c.PaymentRepo)
 	c.CardSecretService.SetSettingService(c.SettingService)
 	c.CardSecretService.SetNotificationService(c.NotificationService)
 	c.FulfillmentService.SetCardSecretService(c.CardSecretService)

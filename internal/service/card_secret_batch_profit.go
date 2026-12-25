@@ -42,6 +42,7 @@ type CardSecretBatchProfitOverview struct {
 	OfflineRevenue    models.Money `json:"offline_revenue"`
 	NetRevenue        models.Money `json:"net_revenue"`
 	PlatformFeeRate   models.Money `json:"platform_fee_rate"`
+	EffectiveFeeRate  models.Money `json:"effective_fee_rate"`
 	PlatformFeeAmount models.Money `json:"platform_fee_amount"`
 	RealProfit        models.Money `json:"real_profit"`
 	Currency          string       `json:"currency"`
@@ -110,8 +111,9 @@ func (s *CardSecretService) ListBatchProfits(input CardSecretBatchProfitListInpu
 	feeRate := s.resolvePlatformFeeRate()
 	defaultCurrency := s.resolveDefaultCurrency()
 	overview := CardSecretBatchProfitOverview{
-		PlatformFeeRate: models.NewMoneyFromDecimal(feeRate),
-		Currency:        defaultCurrency,
+		PlatformFeeRate:  models.NewMoneyFromDecimal(feeRate),
+		EffectiveFeeRate: models.NewMoneyFromDecimal(feeRate),
+		Currency:         defaultCurrency,
 	}
 	if len(allBatches) == 0 {
 		return []CardSecretBatchSummary{}, overview, 0, nil
@@ -174,6 +176,11 @@ func (s *CardSecretService) ListBatchProfits(input CardSecretBatchProfitListInpu
 	overview.OfflineRevenue = models.NewMoneyFromDecimal(offlineRevenue.Round(2))
 	overview.NetRevenue = models.NewMoneyFromDecimal(netRevenue.Round(2))
 	overview.PlatformFeeAmount = models.NewMoneyFromDecimal(platformFee.Round(2))
+	if paidAmount.GreaterThan(decimal.Zero) {
+		overview.EffectiveFeeRate = models.NewMoneyFromDecimal(platformFee.Mul(decimal.NewFromInt(100)).Div(paidAmount).Round(2))
+	} else {
+		overview.EffectiveFeeRate = models.NewMoneyFromDecimal(feeRate)
+	}
 	overview.RealProfit = models.NewMoneyFromDecimal(realProfit.Round(2))
 
 	total := int64(len(filtered))
@@ -404,6 +411,11 @@ func (s *CardSecretService) buildBatchSummaries(batches []models.CardSecretBatch
 		}
 	}
 
+	profitSetting := s.resolveBatchProfitSetting()
+	defaultFeeRate := profitSetting.PlatformFeeRate.Decimal.Round(2)
+	channelFeeRates := profitSetting.ChannelFeeRateMap()
+	hundred := decimal.NewFromInt(100)
+
 	// 计算每个批次的订单销售与私下售卖收益分摊
 	type batchFinancial struct {
 		soldOrders   map[uint]struct{}
@@ -414,6 +426,8 @@ func (s *CardSecretService) buildBatchSummaries(batches []models.CardSecretBatch
 		discount     decimal.Decimal
 		paid         decimal.Decimal
 		refunded     decimal.Decimal
+		platformFee  decimal.Decimal
+		feeRates     map[string]struct{}
 		currency     string
 	}
 	financialMap := make(map[uint]*batchFinancial, len(batchIDs))
@@ -421,12 +435,14 @@ func (s *CardSecretService) buildBatchSummaries(batches []models.CardSecretBatch
 		f, ok := financialMap[batchID]
 		if !ok {
 			f = &batchFinancial{
-				soldOrders: make(map[uint]struct{}),
-				offlineRev: decimal.Zero,
-				gross:      decimal.Zero,
-				discount:   decimal.Zero,
-				paid:       decimal.Zero,
-				refunded:   decimal.Zero,
+				soldOrders:  make(map[uint]struct{}),
+				offlineRev:  decimal.Zero,
+				gross:       decimal.Zero,
+				discount:    decimal.Zero,
+				paid:        decimal.Zero,
+				refunded:    decimal.Zero,
+				platformFee: decimal.Zero,
+				feeRates:    make(map[string]struct{}),
 			}
 			financialMap[batchID] = f
 		}
@@ -491,8 +507,51 @@ func (s *CardSecretService) buildBatchSummaries(batches []models.CardSecretBatch
 				return nil, err
 			}
 			orderMap := make(map[uint]models.Order, len(orders))
+			paymentLookupOrderIDSet := make(map[uint]struct{}, len(orders))
 			for _, o := range orders {
 				orderMap[o.ID] = o
+				paymentLookupOrderIDSet[o.ID] = struct{}{}
+				if o.ParentID != nil && *o.ParentID > 0 {
+					paymentLookupOrderIDSet[*o.ParentID] = struct{}{}
+				}
+			}
+
+			paymentChannelByOrderID := make(map[uint]uint)
+			if s.paymentRepo != nil && len(paymentLookupOrderIDSet) > 0 {
+				lookupIDs := make([]uint, 0, len(paymentLookupOrderIDSet))
+				for oid := range paymentLookupOrderIDSet {
+					lookupIDs = append(lookupIDs, oid)
+				}
+				if payments, err := s.paymentRepo.ListSuccessByOrderIDs(lookupIDs); err == nil {
+					for _, p := range payments {
+						if p.ChannelID > 0 {
+							paymentChannelByOrderID[p.OrderID] = p.ChannelID
+						}
+					}
+				} else {
+					logger.Warnw("card_secret_batch_profit_list_payments_failed", "error", err)
+				}
+			}
+
+			resolveOrderFeeRate := func(order models.Order) decimal.Decimal {
+				var channelID uint
+				if order.ParentID != nil && *order.ParentID > 0 {
+					channelID = paymentChannelByOrderID[*order.ParentID]
+				}
+				if channelID == 0 {
+					channelID = paymentChannelByOrderID[order.ID]
+				}
+				if channelID > 0 {
+					if rate, ok := channelFeeRates[channelID]; ok {
+						return rate
+					}
+					return defaultFeeRate
+				}
+				// 纯钱包支付（无在线实付）不产生第三方支付渠道手续费
+				if order.WalletPaidAmount.Decimal.GreaterThan(decimal.Zero) && order.OnlinePaidAmount.Decimal.LessThanOrEqual(decimal.Zero) {
+					return decimal.Zero
+				}
+				return defaultFeeRate
 			}
 
 			// 查询涉及订单下的所有已售卡密，用于准确确定每个订单每个 (product_id, sku_id) 的卡密分母
@@ -553,12 +612,28 @@ func (s *CardSecretService) buildBatchSummaries(batches []models.CardSecretBatch
 				fin.discount = fin.discount.Add(allocDiscount)
 				fin.paid = fin.paid.Add(allocPaid)
 				fin.refunded = fin.refunded.Add(allocRefund)
+
+				if allocPaid.GreaterThan(decimal.Zero) {
+					orderFeeRate := resolveOrderFeeRate(order)
+					feeBase := allocPaid
+					// 若为钱包+在线混合支付，仅对在线实付部分计提渠道手续费
+					if order.WalletPaidAmount.Decimal.GreaterThan(decimal.Zero) &&
+						order.OnlinePaidAmount.Decimal.GreaterThan(decimal.Zero) &&
+						order.TotalAmount.Decimal.GreaterThan(decimal.Zero) {
+						feeBase = allocPaid.Mul(order.OnlinePaidAmount.Decimal).Div(order.TotalAmount.Decimal)
+						if feeBase.GreaterThan(allocPaid) {
+							feeBase = allocPaid
+						}
+					}
+					fin.feeRates[orderFeeRate.Round(2).StringFixed(2)] = struct{}{}
+					if orderFeeRate.GreaterThan(decimal.Zero) && feeBase.GreaterThan(decimal.Zero) {
+						fin.platformFee = fin.platformFee.Add(feeBase.Mul(orderFeeRate).Div(hundred))
+					}
+				}
 			}
 		}
 	}
 
-	feeRate := s.resolvePlatformFeeRate()
-	hundred := decimal.NewFromInt(100)
 	defaultCurrency := s.resolveDefaultCurrency()
 
 	result := make([]CardSecretBatchSummary, 0, len(batches))
@@ -579,6 +654,8 @@ func (s *CardSecretService) buildBatchSummaries(batches []models.CardSecretBatch
 		paid := decimal.Zero
 		refunded := decimal.Zero
 		offlineRev := decimal.Zero
+		platformFee := decimal.Zero
+		effectiveFeeRate := defaultFeeRate
 		soldOrderCount := int64(0)
 		soldCardCount := int64(0)
 		offlineSoldCount := int64(0)
@@ -589,20 +666,27 @@ func (s *CardSecretService) buildBatchSummaries(batches []models.CardSecretBatch
 			paid = fin.paid.Round(2)
 			refunded = fin.refunded.Round(2)
 			offlineRev = fin.offlineRev.Round(2)
+			platformFee = fin.platformFee.Round(2)
 			soldOrderCount = int64(len(fin.soldOrders))
 			soldCardCount = fin.soldCards
 			offlineSoldCount = fin.offlineCards
 			if fin.currency != "" {
 				currency = fin.currency
 			}
+			if paid.GreaterThan(decimal.Zero) {
+				if len(fin.feeRates) == 1 {
+					for rateStr := range fin.feeRates {
+						if parsed, err := decimal.NewFromString(rateStr); err == nil {
+							effectiveFeeRate = parsed.Round(2)
+						}
+					}
+				} else if len(fin.feeRates) > 1 {
+					effectiveFeeRate = platformFee.Mul(hundred).Div(paid).Round(2)
+				}
+			}
 		}
 		// 有效实收 = (线上订单实付 - 退款) + 私下售卖实收（0手续费）
 		netRevenue := paid.Sub(refunded).Add(offlineRev).Round(2)
-		// 平台手续费仅按线上订单实付金额扣除，私下售卖不扣手续费
-		platformFee := decimal.Zero
-		if feeRate.GreaterThan(decimal.Zero) && paid.GreaterThan(decimal.Zero) {
-			platformFee = paid.Mul(feeRate).Div(hundred).Round(2)
-		}
 		realProfit := netRevenue.Sub(platformFee).Sub(totalCost).Round(2)
 
 		profitMargin := "0.00"
@@ -650,7 +734,7 @@ func (s *CardSecretService) buildBatchSummaries(batches []models.CardSecretBatch
 			PaidAmount:        models.NewMoneyFromDecimal(paid),
 			RefundedAmount:    models.NewMoneyFromDecimal(refunded),
 			NetRevenue:        models.NewMoneyFromDecimal(netRevenue),
-			PlatformFeeRate:   models.NewMoneyFromDecimal(feeRate),
+			PlatformFeeRate:   models.NewMoneyFromDecimal(effectiveFeeRate),
 			PlatformFeeAmount: models.NewMoneyFromDecimal(platformFee),
 			RealProfit:        models.NewMoneyFromDecimal(realProfit),
 			ProfitMargin:      profitMargin,
@@ -801,16 +885,20 @@ func allocateOrderAmountsForBatch(
 	return gross, discount, paid, refunded
 }
 
-func (s *CardSecretService) resolvePlatformFeeRate() decimal.Decimal {
-	fallback, _ := decimal.NewFromString(DefaultCardSecretBatchPlatformFeeRate)
+func (s *CardSecretService) resolveBatchProfitSetting() CardSecretBatchProfitSetting {
+	fallback := CardSecretBatchProfitDefaultSetting()
 	if s.settingService == nil {
-		return fallback.Round(2)
+		return fallback
 	}
 	setting, err := s.settingService.GetCardSecretBatchProfitSetting()
 	if err != nil {
-		return fallback.Round(2)
+		return fallback
 	}
-	return setting.PlatformFeeRate.Decimal.Round(2)
+	return setting
+}
+
+func (s *CardSecretService) resolvePlatformFeeRate() decimal.Decimal {
+	return s.resolveBatchProfitSetting().PlatformFeeRate.Decimal.Round(2)
 }
 
 func (s *CardSecretService) resolveDefaultCurrency() string {

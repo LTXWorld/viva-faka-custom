@@ -28,6 +28,7 @@ type CardSecretService struct {
 	productRepo         repository.ProductRepository
 	productSKURepo      repository.ProductSKURepository
 	orderRepo           repository.OrderRepository
+	paymentRepo         repository.PaymentRepository
 	settingService      *SettingService
 	notificationService *NotificationService
 	vaultHTTPClient     *http.Client
@@ -46,6 +47,11 @@ func NewCardSecretService(secretRepo repository.CardSecretRepository, batchRepo 
 // SetOrderRepository 注入订单仓库（用于批次收益核算）
 func (s *CardSecretService) SetOrderRepository(repo repository.OrderRepository) {
 	s.orderRepo = repo
+}
+
+// SetPaymentRepository 注入支付仓库（用于按实际支付渠道核算批次平台手续费）
+func (s *CardSecretService) SetPaymentRepository(repo repository.PaymentRepository) {
+	s.paymentRepo = repo
 }
 
 // SetSettingService 注入系统设置服务（用于读取全局平台手续费率与默认币种）

@@ -12,8 +12,8 @@ import (
 )
 
 const (
-	// DefaultCardSecretBatchPlatformFeeRate 默认支付平台手续费率（百分比）
-	DefaultCardSecretBatchPlatformFeeRate = "1.58"
+	// DefaultCardSecretBatchPlatformFeeRate 默认支付平台手续费率（百分比，用于未单独配置费率的渠道兜底）
+	DefaultCardSecretBatchPlatformFeeRate = "0.00"
 	// DefaultVaultSyncEndpointURL 默认小金库同步接口地址
 	DefaultVaultSyncEndpointURL = "https://vault.bfsmlt.com/api/integrations/viva/batch-profit"
 	// DefaultVaultSyncSubCategory 默认小金库副业子分类
@@ -24,18 +24,20 @@ const (
 
 // CardSecretBatchProfitSetting 卡密批次收益核算与小金库同步全局设置
 type CardSecretBatchProfitSetting struct {
-	PlatformFeeRate  models.Money `json:"platform_fee_rate"`
-	VaultSyncEnabled bool         `json:"vault_sync_enabled"`
-	VaultEndpointURL string       `json:"vault_endpoint_url"`
-	VaultAPIToken    string       `json:"-"`
-	HasVaultAPIToken bool         `json:"has_vault_api_token"`
-	VaultSubCategory string       `json:"vault_sub_category"`
-	VaultAccount     string       `json:"vault_account"`
+	PlatformFeeRate  models.Money            `json:"platform_fee_rate"`
+	ChannelFeeRates  map[string]models.Money `json:"channel_fee_rates"`
+	VaultSyncEnabled bool                    `json:"vault_sync_enabled"`
+	VaultEndpointURL string                  `json:"vault_endpoint_url"`
+	VaultAPIToken    string                  `json:"-"`
+	HasVaultAPIToken bool                    `json:"has_vault_api_token"`
+	VaultSubCategory string                  `json:"vault_sub_category"`
+	VaultAccount     string                  `json:"vault_account"`
 }
 
 // UpdateCardSecretBatchProfitSettingInput 更新批次收益与小金库同步设置输入
 type UpdateCardSecretBatchProfitSettingInput struct {
 	PlatformFeeRate    *decimal.Decimal
+	ChannelFeeRates    *map[uint]decimal.Decimal
 	VaultSyncEnabled   *bool
 	VaultEndpointURL   *string
 	VaultAPIToken      *string
@@ -49,11 +51,29 @@ func CardSecretBatchProfitDefaultSetting() CardSecretBatchProfitSetting {
 	rate, _ := decimal.NewFromString(DefaultCardSecretBatchPlatformFeeRate)
 	return CardSecretBatchProfitSetting{
 		PlatformFeeRate:  models.NewMoneyFromDecimal(rate.Round(2)),
+		ChannelFeeRates:  map[string]models.Money{},
 		VaultSyncEnabled: false,
 		VaultEndpointURL: DefaultVaultSyncEndpointURL,
 		VaultSubCategory: DefaultVaultSyncSubCategory,
 		VaultAccount:     DefaultVaultSyncAccount,
 	}
+}
+
+// ChannelFeeRateMap 返回按渠道 ID 索引的费率映射表
+func (s CardSecretBatchProfitSetting) ChannelFeeRateMap() map[uint]decimal.Decimal {
+	res := make(map[uint]decimal.Decimal, len(s.ChannelFeeRates))
+	for key, val := range s.ChannelFeeRates {
+		id, err := strconv.ParseUint(strings.TrimSpace(key), 10, 64)
+		if err != nil || id == 0 {
+			continue
+		}
+		rate := val.Decimal.Round(2)
+		if rate.LessThan(decimal.Zero) || rate.GreaterThan(decimal.NewFromInt(100)) {
+			continue
+		}
+		res[uint(id)] = rate
+	}
+	return res
 }
 
 // GetCardSecretBatchProfitSetting 获取卡密批次收益核算全局设置
@@ -85,6 +105,9 @@ func (s *SettingService) UpdateCardSecretBatchProfitSettingWithVault(input Updat
 	if err != nil {
 		return CardSecretBatchProfitSetting{}, err
 	}
+	if current.ChannelFeeRates == nil {
+		current.ChannelFeeRates = map[string]models.Money{}
+	}
 
 	if input.PlatformFeeRate != nil {
 		normalized := input.PlatformFeeRate.Round(2)
@@ -92,6 +115,20 @@ func (s *SettingService) UpdateCardSecretBatchProfitSettingWithVault(input Updat
 			return CardSecretBatchProfitSetting{}, ErrCardSecretInvalid
 		}
 		current.PlatformFeeRate = models.NewMoneyFromDecimal(normalized)
+	}
+	if input.ChannelFeeRates != nil {
+		nextChannelRates := make(map[string]models.Money, len(*input.ChannelFeeRates))
+		for channelID, rawRate := range *input.ChannelFeeRates {
+			if channelID == 0 {
+				return CardSecretBatchProfitSetting{}, ErrCardSecretInvalid
+			}
+			normalized := rawRate.Round(2)
+			if normalized.LessThan(decimal.Zero) || normalized.GreaterThan(decimal.NewFromInt(100)) {
+				return CardSecretBatchProfitSetting{}, ErrCardSecretInvalid
+			}
+			nextChannelRates[strconv.FormatUint(uint64(channelID), 10)] = models.NewMoneyFromDecimal(normalized)
+		}
+		current.ChannelFeeRates = nextChannelRates
 	}
 	if input.VaultSyncEnabled != nil {
 		current.VaultSyncEnabled = *input.VaultSyncEnabled
@@ -134,8 +171,13 @@ func (s *SettingService) UpdateCardSecretBatchProfitSettingWithVault(input Updat
 	if s == nil {
 		return current, nil
 	}
+	channelRatesJSON := make(map[string]string, len(current.ChannelFeeRates))
+	for k, v := range current.ChannelFeeRates {
+		channelRatesJSON[k] = v.Decimal.Round(2).StringFixed(2)
+	}
 	if _, err := s.Update(constants.SettingKeyCardSecretBatchProfitConfig, map[string]interface{}{
 		"platform_fee_rate":  current.PlatformFeeRate.Decimal.Round(2).StringFixed(2),
+		"channel_fee_rates":  channelRatesJSON,
 		"vault_sync_enabled": current.VaultSyncEnabled,
 		"vault_endpoint_url": current.VaultEndpointURL,
 		"vault_api_token":    current.VaultAPIToken,
@@ -152,11 +194,31 @@ func cardSecretBatchProfitSettingFromJSON(raw models.JSON, fallback CardSecretBa
 		return fallback
 	}
 	setting := fallback
+	setting.ChannelFeeRates = map[string]models.Money{}
 	if rateRaw, ok := raw["platform_fee_rate"]; ok && rateRaw != nil {
 		if parsed, err := parseDecimalValue(rateRaw); err == nil {
 			parsed = parsed.Round(2)
 			if !parsed.LessThan(decimal.Zero) && !parsed.GreaterThan(decimal.NewFromInt(100)) {
 				setting.PlatformFeeRate = models.NewMoneyFromDecimal(parsed)
+			}
+		}
+	}
+	if channelRatesRaw, ok := raw["channel_fee_rates"]; ok && channelRatesRaw != nil {
+		if rawMap, ok := channelRatesRaw.(map[string]interface{}); ok {
+			for key, val := range rawMap {
+				id, err := strconv.ParseUint(strings.TrimSpace(key), 10, 64)
+				if err != nil || id == 0 || val == nil {
+					continue
+				}
+				parsed, err := parseDecimalValue(val)
+				if err != nil {
+					continue
+				}
+				parsed = parsed.Round(2)
+				if parsed.LessThan(decimal.Zero) || parsed.GreaterThan(decimal.NewFromInt(100)) {
+					continue
+				}
+				setting.ChannelFeeRates[strconv.FormatUint(id, 10)] = models.NewMoneyFromDecimal(parsed)
 			}
 		}
 	}

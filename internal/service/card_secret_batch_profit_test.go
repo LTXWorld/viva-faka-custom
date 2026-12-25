@@ -42,6 +42,7 @@ func setupBatchProfitTestDB(t *testing.T) *gorm.DB {
 		&models.CardSecret{},
 		&models.Order{},
 		&models.OrderItem{},
+		&models.Payment{},
 		&models.Fulfillment{},
 		&models.NotificationLog{},
 	); err != nil {
@@ -86,13 +87,17 @@ func TestCardSecretBatchProfitCalculationAndSettings(t *testing.T) {
 	cardSecretSvc.SetOrderRepository(repository.NewOrderRepository(db))
 	cardSecretSvc.SetSettingService(settingSvc)
 
-	// 验证默认手续费率为 1.58%
+	// 验证默认手续费率为 0.00%（自营无手续费优先，第三方按渠道或默认值配置）
 	defaultSetting, err := settingSvc.GetCardSecretBatchProfitSetting()
 	if err != nil {
 		t.Fatalf("get default profit setting failed: %v", err)
 	}
-	if defaultSetting.PlatformFeeRate.String() != "1.58" {
-		t.Fatalf("expected default fee rate 1.58, got %s", defaultSetting.PlatformFeeRate.String())
+	if defaultSetting.PlatformFeeRate.String() != "0.00" {
+		t.Fatalf("expected default fee rate 0.00, got %s", defaultSetting.PlatformFeeRate.String())
+	}
+	// 设置默认费率为 1.58% 以验证原有费率核算链路
+	if _, err := settingSvc.UpdateCardSecretBatchProfitSetting(decimal.RequireFromString("1.58")); err != nil {
+		t.Fatalf("set 1.58 fee rate failed: %v", err)
 	}
 
 	// 创建一个 3 张卡密的批次，单张成本 100.00 -> 总成本 300.00
@@ -282,6 +287,9 @@ func TestCardSecretBatchSoldOutTriggersTelegramNotificationOnce(t *testing.T) {
 	}
 
 	settingSvc := NewSettingService(repository.NewSettingRepository(db))
+	if _, err := settingSvc.UpdateCardSecretBatchProfitSetting(decimal.RequireFromString("1.58")); err != nil {
+		t.Fatalf("set 1.58 fee rate failed: %v", err)
+	}
 	// 开启通知中心 Telegram 渠道
 	tgEnabled := true
 	recipients := []string{"123456789"}
@@ -457,6 +465,9 @@ func TestCardSecretBatchOfflineSalesAndManualSoldOutNotification(t *testing.T) {
 	}
 
 	settingSvc := NewSettingService(repository.NewSettingRepository(db))
+	if _, err := settingSvc.UpdateCardSecretBatchProfitSetting(decimal.RequireFromString("1.58")); err != nil {
+		t.Fatalf("set 1.58 fee rate failed: %v", err)
+	}
 	tgEnabled := true
 	recipients := []string{"123456789"}
 	if _, err := settingSvc.PatchNotificationCenterSetting(NotificationCenterSettingPatch{
@@ -610,5 +621,206 @@ func TestCardSecretBatchOfflineSalesAndManualSoldOutNotification(t *testing.T) {
 		if !strings.Contains(sentMessages[0], want) {
 			t.Fatalf("expected telegram message to contain %q, got:\n%s", want, sentMessages[0])
 		}
+	}
+}
+
+func TestCardSecretBatchProfitPerChannelFeeRates(t *testing.T) {
+	db := setupBatchProfitTestDB(t)
+
+	product := &models.Product{
+		CategoryID:      1,
+		Slug:            "chatgpt-plus-channel-fee",
+		TitleJSON:       models.JSON{"zh-CN": "ChatGPT Plus 月卡"},
+		PriceAmount:     models.NewMoneyFromDecimal(decimal.NewFromInt(129)),
+		PurchaseType:    constants.ProductPurchaseGuest,
+		FulfillmentType: constants.FulfillmentTypeAuto,
+		IsActive:        true,
+	}
+	if err := db.Create(product).Error; err != nil {
+		t.Fatalf("create product failed: %v", err)
+	}
+	sku := &models.ProductSKU{
+		ProductID:   product.ID,
+		SKUCode:     models.DefaultSKUCode,
+		PriceAmount: models.NewMoneyFromDecimal(decimal.NewFromInt(129)),
+		IsActive:    true,
+	}
+	if err := db.Create(sku).Error; err != nil {
+		t.Fatalf("create sku failed: %v", err)
+	}
+
+	settingSvc := NewSettingService(repository.NewSettingRepository(db))
+	secretRepo := repository.NewCardSecretRepository(db)
+	batchRepo := repository.NewCardSecretBatchRepository(db)
+	orderRepo := repository.NewOrderRepository(db)
+	paymentRepo := repository.NewPaymentRepository(db)
+
+	cardSecretSvc := NewCardSecretService(secretRepo, batchRepo, repository.NewProductRepository(db), repository.NewProductSKURepository(db))
+	cardSecretSvc.SetOrderRepository(orderRepo)
+	cardSecretSvc.SetPaymentRepository(paymentRepo)
+	cardSecretSvc.SetSettingService(settingSvc)
+
+	// 配置：默认费率 0.00%，渠道 1（第三方 KPay）= 1.58%，渠道 2（自营安卓无手续费）= 0.00%
+	defaultZero := decimal.Zero
+	channelRates := map[uint]decimal.Decimal{
+		1: decimal.RequireFromString("1.58"),
+		2: decimal.Zero,
+	}
+	saved, err := settingSvc.UpdateCardSecretBatchProfitSettingWithVault(UpdateCardSecretBatchProfitSettingInput{
+		PlatformFeeRate: &defaultZero,
+		ChannelFeeRates: &channelRates,
+	})
+	if err != nil {
+		t.Fatalf("save per-channel fee rates failed: %v", err)
+	}
+	if saved.ChannelFeeRates["1"].String() != "1.58" || saved.ChannelFeeRates["2"].String() != "0.00" {
+		t.Fatalf("unexpected saved channel fee rates: %+v", saved.ChannelFeeRates)
+	}
+
+	// 验证仅更新小金库开关不会清空已保存的渠道费率
+	vaultEnabled := true
+	afterVaultUpdate, err := settingSvc.UpdateCardSecretBatchProfitSettingWithVault(UpdateCardSecretBatchProfitSettingInput{
+		VaultSyncEnabled: &vaultEnabled,
+	})
+	if err != nil {
+		t.Fatalf("update vault setting failed: %v", err)
+	}
+	if afterVaultUpdate.ChannelFeeRates["1"].String() != "1.58" || afterVaultUpdate.ChannelFeeRates["2"].String() != "0.00" {
+		t.Fatalf("channel fee rates lost after vault update: %+v", afterVaultUpdate.ChannelFeeRates)
+	}
+
+	// 创建两个批次：
+	// 批次 A（混合渠道）：2 张卡密，单张成本 100（1 张走渠道 1 第三方 KPay，1 张走渠道 2 自营无手续费）
+	batchMixed, _, err := cardSecretSvc.CreateCardSecretBatch(CreateCardSecretBatchInput{
+		ProductID: product.ID,
+		SKUID:     sku.ID,
+		Secrets:   []string{"CH-MIX-1", "CH-MIX-2"},
+		BatchNo:   "BATCH-CH-MIX",
+		UnitCost:  decimal.NewFromInt(100),
+	})
+	if err != nil {
+		t.Fatalf("create mixed batch failed: %v", err)
+	}
+	// 批次 B（纯自营渠道）：1 张卡密，单张成本 590，实付 640，走渠道 2（0% 手续费）
+	batchSelf, _, err := cardSecretSvc.CreateCardSecretBatch(CreateCardSecretBatchInput{
+		ProductID: product.ID,
+		SKUID:     sku.ID,
+		Secrets:   []string{"CH-SELF-1"},
+		BatchNo:   "BATCH-CH-SELF",
+		UnitCost:  decimal.NewFromInt(590),
+	})
+	if err != nil {
+		t.Fatalf("create self batch failed: %v", err)
+	}
+
+	now := time.Now()
+	createParentChildPaidOrder := func(orderNo string, amount int64, channelID uint) *models.Order {
+		parent := &models.Order{
+			OrderNo:          orderNo,
+			Status:           constants.OrderStatusCompleted,
+			Currency:         "CNY",
+			OriginalAmount:   models.NewMoneyFromDecimal(decimal.NewFromInt(amount)),
+			TotalAmount:      models.NewMoneyFromDecimal(decimal.NewFromInt(amount)),
+			OnlinePaidAmount: models.NewMoneyFromDecimal(decimal.NewFromInt(amount)),
+			PaidAt:           &now,
+		}
+		if err := db.Create(parent).Error; err != nil {
+			t.Fatalf("create parent order failed: %v", err)
+		}
+		child := &models.Order{
+			OrderNo:          orderNo + "-01",
+			ParentID:         &parent.ID,
+			Status:           constants.OrderStatusCompleted,
+			Currency:         "CNY",
+			OriginalAmount:   models.NewMoneyFromDecimal(decimal.NewFromInt(amount)),
+			TotalAmount:      models.NewMoneyFromDecimal(decimal.NewFromInt(amount)),
+			OnlinePaidAmount: models.NewMoneyFromDecimal(decimal.NewFromInt(amount)),
+			PaidAt:           &now,
+		}
+		if err := db.Create(child).Error; err != nil {
+			t.Fatalf("create child order failed: %v", err)
+		}
+		if err := db.Create(&models.OrderItem{
+			OrderID:            child.ID,
+			ProductID:          product.ID,
+			SKUID:              sku.ID,
+			TitleJSON:          product.TitleJSON,
+			OriginalUnitPrice:  models.NewMoneyFromDecimal(decimal.NewFromInt(amount)),
+			UnitPrice:          models.NewMoneyFromDecimal(decimal.NewFromInt(amount)),
+			Quantity:           1,
+			OriginalTotalPrice: models.NewMoneyFromDecimal(decimal.NewFromInt(amount)),
+			TotalPrice:         models.NewMoneyFromDecimal(decimal.NewFromInt(amount)),
+			FulfillmentType:    constants.FulfillmentTypeAuto,
+		}).Error; err != nil {
+			t.Fatalf("create order item failed: %v", err)
+		}
+		// 支付记录挂在父订单上（与生产结构一致）
+		if err := db.Create(&models.Payment{
+			OrderID:         parent.ID,
+			ChannelID:       channelID,
+			ProviderType:    constants.PaymentProviderEpay,
+			ChannelType:     constants.PaymentChannelTypeAlipay,
+			InteractionMode: constants.PaymentInteractionRedirect,
+			Amount:          models.NewMoneyFromDecimal(decimal.NewFromInt(amount)),
+			Currency:        "CNY",
+			Status:          constants.PaymentStatusSuccess,
+			PaidAt:          &now,
+		}).Error; err != nil {
+			t.Fatalf("create payment failed: %v", err)
+		}
+		return child
+	}
+
+	childKPay := createParentChildPaidOrder("ORD-KPAY-1", 129, 1)
+	childSelf1 := createParentChildPaidOrder("ORD-SELF-1", 129, 2)
+	childSelf2 := createParentChildPaidOrder("ORD-SELF-2", 640, 2)
+
+	var mixedSecrets []models.CardSecret
+	if err := db.Where("batch_id = ?", batchMixed.ID).Order("id asc").Find(&mixedSecrets).Error; err != nil {
+		t.Fatalf("list mixed secrets failed: %v", err)
+	}
+	if _, err := secretRepo.MarkUsed([]uint{mixedSecrets[0].ID}, childKPay.ID, now); err != nil {
+		t.Fatalf("mark mixed[0] failed: %v", err)
+	}
+	if _, err := secretRepo.MarkUsed([]uint{mixedSecrets[1].ID}, childSelf1.ID, now); err != nil {
+		t.Fatalf("mark mixed[1] failed: %v", err)
+	}
+
+	var selfSecrets []models.CardSecret
+	if err := db.Where("batch_id = ?", batchSelf.ID).Order("id asc").Find(&selfSecrets).Error; err != nil {
+		t.Fatalf("list self secrets failed: %v", err)
+	}
+	if _, err := secretRepo.MarkUsed([]uint{selfSecrets[0].ID}, childSelf2.ID, now); err != nil {
+		t.Fatalf("mark self[0] failed: %v", err)
+	}
+
+	items, overview, total, err := cardSecretSvc.ListBatchProfits(CardSecretBatchProfitListInput{Page: 1, PageSize: 20})
+	if err != nil || total != 2 {
+		t.Fatalf("list batch profits failed: err=%v total=%d", err, total)
+	}
+
+	byBatchNo := make(map[string]CardSecretBatchSummary, len(items))
+	for _, it := range items {
+		byBatchNo[it.BatchNo] = it
+	}
+
+	// 批次 B（纯自营）：实付 640，手续费 0.00，费率 0.00%，净利润 640 - 590 = 50.00
+	gotSelf := byBatchNo["BATCH-CH-SELF"]
+	if gotSelf.PlatformFeeAmount.String() != "0.00" || gotSelf.PlatformFeeRate.String() != "0.00" || gotSelf.RealProfit.String() != "50.00" {
+		t.Fatalf("unexpected self batch profit: fee=%s rate=%s profit=%s",
+			gotSelf.PlatformFeeAmount.String(), gotSelf.PlatformFeeRate.String(), gotSelf.RealProfit.String())
+	}
+
+	// 批次 A（混合）：129*1.58% + 129*0% = 2.0382 -> 2.04，综合费率 = 2.04/258*100 = 0.79%，净利润 = 258 - 2.04 - 200 = 55.96
+	gotMixed := byBatchNo["BATCH-CH-MIX"]
+	if gotMixed.PlatformFeeAmount.String() != "2.04" || gotMixed.PlatformFeeRate.String() != "0.79" || gotMixed.RealProfit.String() != "55.96" {
+		t.Fatalf("unexpected mixed batch profit: fee=%s rate=%s profit=%s",
+			gotMixed.PlatformFeeAmount.String(), gotMixed.PlatformFeeRate.String(), gotMixed.RealProfit.String())
+	}
+
+	// 汇总：总实付 898，总手续费 2.04，综合费率 2.04/898*100 = 0.23%，总净利润 105.96
+	if overview.PlatformFeeAmount.String() != "2.04" || overview.EffectiveFeeRate.String() != "0.23" || overview.RealProfit.String() != "105.96" {
+		t.Fatalf("unexpected overview: fee=%s eff_rate=%s profit=%s",
+			overview.PlatformFeeAmount.String(), overview.EffectiveFeeRate.String(), overview.RealProfit.String())
 	}
 }

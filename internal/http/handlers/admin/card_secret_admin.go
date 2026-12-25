@@ -36,12 +36,41 @@ type UpdateCardSecretBatchRequest struct {
 // UpdateCardSecretBatchProfitSettingsRequest 更新批次收益全局手续费率与小金库同步设置请求
 type UpdateCardSecretBatchProfitSettingsRequest struct {
 	PlatformFeeRate    json.RawMessage `json:"platform_fee_rate"`
+	ChannelFeeRates    json.RawMessage `json:"channel_fee_rates"`
 	VaultSyncEnabled   *bool           `json:"vault_sync_enabled"`
 	VaultEndpointURL   *string         `json:"vault_endpoint_url"`
 	VaultAPIToken      *string         `json:"vault_api_token"`
 	ClearVaultAPIToken bool            `json:"clear_vault_api_token"`
 	VaultSubCategory   *string         `json:"vault_sub_category"`
 	VaultAccount       *string         `json:"vault_account"`
+}
+
+func parseOptionalChannelFeeRatesJSON(raw json.RawMessage) (*map[uint]decimal.Decimal, error) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return nil, nil
+	}
+	var rawMap map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &rawMap); err != nil {
+		return nil, err
+	}
+	parsed := make(map[uint]decimal.Decimal, len(rawMap))
+	for k, v := range rawMap {
+		id, err := strconv.ParseUint(strings.TrimSpace(k), 10, 64)
+		if err != nil || id == 0 {
+			return nil, errors.New("invalid channel id")
+		}
+		rate, err := parseOptionalDecimalJSON(v)
+		if err != nil {
+			return nil, err
+		}
+		// 值为空字符串或 null 表示取消该渠道单独配置（回退默认费率）
+		if rate == nil {
+			continue
+		}
+		parsed[uint(id)] = *rate
+	}
+	return &parsed, nil
 }
 
 func parseOptionalDecimalJSON(raw json.RawMessage) (*decimal.Decimal, error) {
@@ -703,8 +732,14 @@ func (h *Handler) UpdateCardSecretBatchProfitSettings(c *gin.Context) {
 		shared.RespondError(c, response.CodeBadRequest, "error.card_secret_invalid", nil)
 		return
 	}
+	channelRates, err := parseOptionalChannelFeeRatesJSON(req.ChannelFeeRates)
+	if err != nil {
+		shared.RespondError(c, response.CodeBadRequest, "error.card_secret_invalid", nil)
+		return
+	}
 	setting, err := h.SettingService.UpdateCardSecretBatchProfitSettingWithVault(service.UpdateCardSecretBatchProfitSettingInput{
 		PlatformFeeRate:    rate,
+		ChannelFeeRates:    channelRates,
 		VaultSyncEnabled:   req.VaultSyncEnabled,
 		VaultEndpointURL:   req.VaultEndpointURL,
 		VaultAPIToken:      req.VaultAPIToken,

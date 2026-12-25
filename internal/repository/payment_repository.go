@@ -21,6 +21,7 @@ type PaymentRepository interface {
 	GetByGatewayOrderNo(gatewayOrderNo string) (*models.Payment, error)
 	GetLatestByProviderRef(providerRef string) (*models.Payment, error)
 	ListByOrderID(orderID uint) ([]models.Payment, error)
+	ListSuccessByOrderIDs(orderIDs []uint) ([]models.Payment, error)
 	GetLatestPendingByOrder(orderID uint, now time.Time) (*models.Payment, error)
 	ExpirePendingByOrderIDs(orderIDs []uint, expiredAt time.Time) (int64, error)
 	ListAdmin(filter PaymentListFilter) ([]models.Payment, int64, error)
@@ -119,6 +120,20 @@ func (r *GormPaymentRepository) GetLatestByProviderRef(providerRef string) (*mod
 func (r *GormPaymentRepository) ListByOrderID(orderID uint) ([]models.Payment, error) {
 	var payments []models.Payment
 	if err := r.db.Where("order_id = ?", orderID).Order("id desc").Find(&payments).Error; err != nil {
+		return nil, err
+	}
+	return payments, nil
+}
+
+// ListSuccessByOrderIDs 批量获取订单的成功支付记录（按 ID 升序，便于映射取最新成功记录）
+func (r *GormPaymentRepository) ListSuccessByOrderIDs(orderIDs []uint) ([]models.Payment, error) {
+	if len(orderIDs) == 0 {
+		return []models.Payment{}, nil
+	}
+	var payments []models.Payment
+	if err := r.db.Where("order_id IN ? AND status = ?", orderIDs, constants.PaymentStatusSuccess).
+		Order("id asc").
+		Find(&payments).Error; err != nil {
 		return nil, err
 	}
 	return payments, nil

@@ -1,0 +1,18 @@
+internal/models/category.go
+  h_b3aa7b09bfcb9f 22-32,39,43-46,67,71-74,95,99-102
+internal/models/json_scan_test.go
+  h_b3aa7b09bfcb9f 1-103
+internal/models/wholesale_price.go
+  h_b3aa7b09bfcb9f 32-33
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9716ca0899d80103c60dcceb3792bb58524a3b10",
+  "prompts": {},
+  "humans": {
+    "h_b3aa7b09bfcb9f": {
+      "author": "lutao <lutao@xunlei.com>"
+    }
+  }
+}

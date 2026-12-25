@@ -19,14 +19,29 @@ func (j JSON) Value() (driver.Value, error) {
 	return json.Marshal(j)
 }
 
+func scanJSONBytes(value interface{}) ([]byte, bool) {
+	switch v := value.(type) {
+	case []byte:
+		return v, true
+	case string:
+		return []byte(v), true
+	default:
+		return nil, false
+	}
+}
+
 // Scan 实现 sql.Scanner 接口
 func (j *JSON) Scan(value interface{}) error {
 	if value == nil {
 		*j = make(JSON)
 		return nil
 	}
-	bytes, ok := value.([]byte)
+	bytes, ok := scanJSONBytes(value)
 	if !ok {
+		return nil
+	}
+	if len(bytes) == 0 {
+		*j = make(JSON)
 		return nil
 	}
 	return json.Unmarshal(bytes, j)
@@ -49,8 +64,12 @@ func (s *StringArray) Scan(value interface{}) error {
 		*s = StringArray{}
 		return nil
 	}
-	bytes, ok := value.([]byte)
+	bytes, ok := scanJSONBytes(value)
 	if !ok {
+		return nil
+	}
+	if len(bytes) == 0 {
+		*s = StringArray{}
 		return nil
 	}
 	return json.Unmarshal(bytes, s)
@@ -73,8 +92,12 @@ func (u *UintArray) Scan(value interface{}) error {
 		*u = UintArray{}
 		return nil
 	}
-	bytes, ok := value.([]byte)
+	bytes, ok := scanJSONBytes(value)
 	if !ok {
+		return nil
+	}
+	if len(bytes) == 0 {
+		*u = UintArray{}
 		return nil
 	}
 	return json.Unmarshal(bytes, u)

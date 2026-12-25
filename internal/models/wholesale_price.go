@@ -29,12 +29,8 @@ func (w *WholesalePriceTiers) Scan(value interface{}) error {
 		*w = WholesalePriceTiers{}
 		return nil
 	}
-	bytes, ok := value.([]byte)
-	if !ok {
-		*w = WholesalePriceTiers{}
-		return nil
-	}
-	if len(bytes) == 0 {
+	bytes, ok := scanJSONBytes(value)
+	if !ok || len(bytes) == 0 {
 		*w = WholesalePriceTiers{}
 		return nil
 	}
